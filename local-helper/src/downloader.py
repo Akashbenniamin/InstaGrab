@@ -237,6 +237,27 @@ class Downloader:
         with self.active_downloads_lock:
             if download_id in self.active_downloads:
                 self.active_downloads[download_id]['cancel'] = True
+                self.progress_store.update(download_id, state='error', error='Download cancelled by user', errorType='cancelled')
+                if sys.platform == 'win32':
+                    def _kill_ffmpeg_for_job():
+                        try:
+                            si = subprocess.STARTUPINFO()
+                            si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+                            ps_cmd = (
+                                f"Get-CimInstance Win32_Process -Filter \"Name='ffmpeg.exe'\" | "
+                                f"Where-Object {{ $_.CommandLine -like '*{download_id}*' }} | "
+                                f"ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}"
+                            )
+                            subprocess.run(
+                                ['powershell', '-NoProfile', '-WindowStyle', 'Hidden', '-Command', ps_cmd],
+                                startupinfo=si,
+                                creationflags=subprocess.CREATE_NO_WINDOW,
+                                timeout=5,
+                                capture_output=True
+                            )
+                        except Exception:
+                            pass
+                    threading.Thread(target=_kill_ffmpeg_for_job, daemon=True).start()
                 return True
         return False
 
@@ -415,6 +436,9 @@ class Downloader:
                 }
         except Exception as e:
             err_str = str(e)
+            if self.active_downloads.get(download_id, {}).get('cancel') or 'cancelled' in err_str.lower():
+                self.progress_store.update(download_id, state='error', error='Download cancelled by user', errorType='cancelled')
+                return
             err_lower = err_str.lower()
             is_rate_limited = any(x in err_lower for x in ['rate-limit', 'rate limit', 'exceeded the rate-limit', 'wait a few minutes', 'too many requests', '429'])
             is_ig_private = not is_rate_limited and any(x in err_lower for x in ['this account is private', 'private account', 'only available for registered users who follow', 'only available for registered users'])
@@ -500,6 +524,95 @@ class Downloader:
             return True, "Updated successfully"
         except Exception as e:
             return False, str(e)
+
+    def _trim_local_media(self, input_path: str, job_temp_dir: str, ffmpeg_dir: str, start_sec, end_sec, format_type: str, download_id: str) -> str:
+        """Trim a downloaded local media file to [start_sec, end_sec] using fast local ffmpeg seeking with live progress."""
+        base_name, ext = os.path.splitext(os.path.basename(input_path))
+        trimmed_path = os.path.join(job_temp_dir, f"{base_name}_trimmed{ext}")
+        ffmpeg_bin = os.path.join(ffmpeg_dir, 'ffmpeg.exe') if ffmpeg_dir and os.path.exists(os.path.join(ffmpeg_dir, 'ffmpeg.exe')) else 'ffmpeg'
+
+        s_val = float(start_sec or 0.0)
+        clip_dur = max(0.5, float(end_sec) - s_val) if end_sec is not None else None
+
+        cmd = [ffmpeg_bin, '-hide_banner', '-loglevel', 'error']
+        if s_val > 0:
+            cmd.extend(['-ss', f'{s_val:.3f}'])
+        cmd.extend(['-i', input_path])
+        if clip_dur is not None:
+            cmd.extend(['-t', f'{clip_dur:.3f}'])
+
+        if format_type == 'audio' or ext.lower() == '.mp3':
+            cmd.extend(['-vn', '-acodec', 'libmp3lame', '-q:a', '2'])
+        else:
+            cmd.extend([
+                '-c:v', 'libx264',
+                '-preset', 'veryfast',
+                '-crf', '20',
+                '-pix_fmt', 'yuv420p',
+                '-c:a', 'aac',
+                '-b:a', '192k',
+                '-movflags', '+faststart',
+            ])
+
+        cmd.extend(['-progress', 'pipe:1', '-nostats', '-y', trimmed_path])
+        self.progress_store.update(download_id, state='processing', progress=88.0, speed='Trimming section...', filename=os.path.basename(input_path))
+
+        si = None
+        creationflags = 0
+        if sys.platform == 'win32':
+            si = subprocess.STARTUPINFO()
+            si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+            si.wShowWindow = 0
+            creationflags = subprocess.CREATE_NO_WINDOW
+
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+            startupinfo=si,
+            creationflags=creationflags,
+        )
+
+        last_pct = 88.0
+        try:
+            for raw_line in proc.stdout:
+                if self.active_downloads.get(download_id, {}).get('cancel'):
+                    proc.kill()
+                    raise Exception("Download cancelled by user")
+                line = raw_line.strip()
+                if (line.startswith('out_time_us=') or line.startswith('out_time_ms=')) and clip_dur:
+                    try:
+                        val_str = line.split('=', 1)[1].strip()
+                        if val_str and val_str != 'N/A':
+                            out_sec = float(val_str) / 1_000_000.0
+                            pct = 88.0 + min(11.0, (out_sec / clip_dur) * 11.0)
+                            last_pct = max(last_pct, pct)
+                            self.progress_store.update(download_id, state='processing', progress=round(last_pct, 1), speed='Trimming section...', filename=os.path.basename(input_path))
+                    except Exception:
+                        pass
+            proc.wait()
+            if self.active_downloads.get(download_id, {}).get('cancel'):
+                raise Exception("Download cancelled by user")
+            if proc.returncode != 0:
+                err_txt = proc.stderr.read().strip() if proc.stderr else ''
+                raise Exception(f"FFmpeg trim failed: {err_txt or f'exit code {proc.returncode}'}")
+        finally:
+            if proc.poll() is None:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+
+        if os.path.exists(trimmed_path) and os.path.getsize(trimmed_path) > 1024:
+            try:
+                os.remove(input_path)
+            except Exception:
+                pass
+            shutil.move(trimmed_path, input_path)
+        return input_path
 
     def _download_thread(self, url: str, download_id: str, format_type: str = 'video', quality: str = 'best', item_index: int = None, as_zip: bool = True, direct_media_url: str = None, start_time=None, end_time=None):
         is_valid, err_msg, platform = validate_media_url(url)
@@ -724,16 +837,9 @@ class Downloader:
             'source_address': '0.0.0.0',
         }
 
-        # Apply chunking and optional timestamp range trimming to YouTube
+        # Apply chunking exclusively to YouTube to bypass DASH rate-limiting without breaking HLS range requests on Pinterest/Instagram
         if platform == 'youtube':
             ydl_opts['http_chunk_size'] = 10485760
-            if start_sec is not None or end_sec is not None:
-                from yt_dlp.utils import download_range_func
-                ydl_opts['download_ranges'] = download_range_func(
-                    None,
-                    [(start_sec or 0.0, end_sec if end_sec is not None else float('inf'))]
-                )
-                ydl_opts['force_keyframes_at_cuts'] = True
 
         # Set ffmpeg directory if found
         ffmpeg_dir = get_ffmpeg_dir() or ensure_ffmpeg()
@@ -886,8 +992,13 @@ class Downloader:
                 if not all_candidates and os.path.exists(filepath):
                     all_candidates = [filepath]
 
-                # Ensure H.264 compatibility for all mp4 videos
-                if format_type != 'audio':
+                # Trim YouTube section locally if timestamps were requested, otherwise ensure H.264 compatibility
+                if platform == 'youtube' and (start_sec is not None or end_sec is not None):
+                    trimmed_candidates = []
+                    for cand in all_candidates:
+                        trimmed_candidates.append(self._trim_local_media(cand, job_temp_dir, ffmpeg_dir, start_sec, end_sec, format_type, download_id))
+                    all_candidates = trimmed_candidates
+                elif format_type != 'audio':
                     ensured_candidates = []
                     for cand in all_candidates:
                         if cand.lower().endswith('.mp4'):
@@ -998,6 +1109,9 @@ class Downloader:
                                 except (PermissionError, OSError):
                                     counter += 1
 
+                    if self.active_downloads.get(download_id, {}).get('cancel'):
+                        raise Exception("Download cancelled by user")
+
                     # Safely move completed media from private temp dir to destination
                     import shutil
                     if os.path.exists(target_path):
@@ -1010,6 +1124,9 @@ class Downloader:
                     self.progress_store.update(download_id, state='complete', progress=100.0, filepath=target_path, filename=target_filename)
         except Exception as e:
             err_str = str(e)
+            if self.active_downloads.get(download_id, {}).get('cancel') or 'cancelled' in err_str.lower():
+                self.progress_store.update(download_id, state='error', error='Download cancelled by user', errorType='cancelled')
+                return
 
             # Check if YouTube encountered bot block, "The page needs to be reloaded", or momentary DNS/connection drop
             if ('youtube.' in url.lower() or 'youtu.be' in url.lower()) and any(x in err_str.lower() for x in ['page needs to be reloaded', 'confirm you’re not a bot', 'confirm you are not a bot', 'sign in to confirm', 'timed out', 'read operation timed out', 'failed to resolve', 'getaddrinfo failed', 'transporterror', 'connection']):

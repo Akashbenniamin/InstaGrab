@@ -16,12 +16,43 @@ document.addEventListener('DOMContentLoaded', async () => {
   const progFill = document.getElementById('prog-fill');
   const progSpeed = document.getElementById('prog-speed');
   const progEta = document.getElementById('prog-eta');
+  const urlActionBtn = document.getElementById('url-action-btn');
+  const bannerAd = document.getElementById('popup-banner-ad');
   const ytTrimBox = document.getElementById('yt-trim-box');
   const ytStartInput = document.getElementById('yt-start-time');
   const ytEndInput = document.getElementById('yt-end-time');
   const ytStartNowBtn = document.getElementById('yt-start-now');
   const ytEndNowBtn = document.getElementById('yt-end-now');
   const ytTrimClearBtn = document.getElementById('yt-trim-clear');
+  const ytTrimDurationEl = document.getElementById('yt-trim-duration');
+
+  function updateUrlActionBtn() {
+    if (!urlActionBtn) return;
+    urlActionBtn.textContent = urlInput.value.trim() ? 'Clear' : 'Paste';
+  }
+
+  if (urlActionBtn) {
+    urlActionBtn.addEventListener('click', async () => {
+      if (urlInput.value.trim()) {
+        urlInput.value = '';
+        detectedDirectMediaUrl = null;
+        if (detectedPill) detectedPill.style.display = 'none';
+        updateYtTrimVisibility('');
+        updateUrlActionBtn();
+        urlInput.focus();
+      } else {
+        try {
+          const clip = await navigator.clipboard.readText();
+          if (clip && clip.trim()) {
+            urlInput.value = clip.trim();
+            applyEnvatoAudioModeIfNeeded(urlInput.value);
+            updateYtTrimVisibility(urlInput.value);
+            updateUrlActionBtn();
+          }
+        } catch {}
+      }
+    });
+  }
 
   function isYoutubeUrl(uStr) {
     if (!uStr) return false;
@@ -32,6 +63,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   function updateYtTrimVisibility(uStr) {
     if (!ytTrimBox) return;
     ytTrimBox.style.display = isYoutubeUrl(uStr) ? 'block' : 'none';
+    updateYtClipDuration();
   }
 
   function parseTimestampSec(val) {
@@ -43,6 +75,21 @@ document.addEventListener('DOMContentLoaded', async () => {
     return parts.reduce((acc, p) => acc * 60 + p, 0);
   }
 
+  function updateYtClipDuration() {
+    if (!ytTrimDurationEl) return;
+    const sSec = parseTimestampSec(ytStartInput ? ytStartInput.value : '');
+    const eSec = parseTimestampSec(ytEndInput ? ytEndInput.value : '');
+    if (sSec !== null && eSec !== null && !Number.isNaN(sSec) && !Number.isNaN(eSec) && eSec > sSec) {
+      const diff = Math.round(eSec - sSec);
+      const m = Math.floor(diff / 60);
+      const s = diff % 60;
+      ytTrimDurationEl.textContent = m > 0 ? `${m}m ${s}s clip` : `${s}s clip`;
+      ytTrimDurationEl.style.display = 'inline-block';
+    } else {
+      ytTrimDurationEl.style.display = 'none';
+    }
+  }
+
   function fillCurrentYtTime(targetInput) {
     if (!chrome.tabs || !chrome.tabs.query || !targetInput) return;
     chrome.tabs.query({ active: true, lastFocusedWindow: true }, (tabs) => {
@@ -51,6 +98,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       chrome.tabs.sendMessage(tab.id, { action: 'getYoutubeCurrentTime' }, (res) => {
         if (!chrome.runtime.lastError && res && res.formatted) {
           targetInput.value = res.formatted;
+          updateYtClipDuration();
         }
       });
     });
@@ -58,10 +106,13 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   if (ytStartNowBtn) ytStartNowBtn.addEventListener('click', () => fillCurrentYtTime(ytStartInput));
   if (ytEndNowBtn) ytEndNowBtn.addEventListener('click', () => fillCurrentYtTime(ytEndInput));
+  if (ytStartInput) ytStartInput.addEventListener('input', updateYtClipDuration);
+  if (ytEndInput) ytEndInput.addEventListener('input', updateYtClipDuration);
   if (ytTrimClearBtn) {
     ytTrimClearBtn.addEventListener('click', () => {
       if (ytStartInput) ytStartInput.value = '';
       if (ytEndInput) ytEndInput.value = '';
+      updateYtClipDuration();
     });
   }
 
@@ -74,6 +125,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!th) return;
     currentTheme = th;
     document.body.className = th;
+    document.querySelectorAll('.theme-dot').forEach(dotEl => {
+      dotEl.classList.toggle('active', dotEl.getAttribute('data-theme') === th);
+    });
     if (chrome.storage && chrome.storage.local) {
       chrome.storage.local.set({ pref_theme: th });
     }
@@ -183,6 +237,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (res && res.ok) {
         dot.classList.add('connected');
         statusText.textContent = 'Active (18765)';
+        if (bannerAd) bannerAd.style.display = 'none';
         // Sync theme from helper if local extension theme is unset
         fetch('http://127.0.0.1:18765/api/config', {
           headers: { 'X-Requested-With': 'InstaGrab' }
@@ -212,14 +267,15 @@ document.addEventListener('DOMContentLoaded', async () => {
       e.preventDefault();
       cancelBtnEl.disabled = true;
       cancelBtnEl.innerHTML = '<span>Cancelling...</span>';
-      btnText.textContent = 'Cancelling...';
-      progState.textContent = 'Cancelling download...';
       chrome.runtime.sendMessage({ action: 'cancelDownload' }, (res) => {
         cancelBtnEl.disabled = false;
         cancelBtnEl.innerHTML = `
           <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
           <span>Cancel Download</span>
         `;
+        progressBox.style.display = 'none';
+        downloadBtn.disabled = false;
+        btnText.textContent = currentFormat === 'audio' ? 'Download Audio (MP3)' : 'Download to Browser';
         if (res && res.error) {
           showMessage(res.error, true);
         } else {
@@ -335,6 +391,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           detectedDirectMediaUrl = res.direct_media_url || null;
           applyEnvatoAudioModeIfNeeded(res.url);
           updateYtTrimVisibility(res.url);
+          updateUrlActionBtn();
           const platformMap = {
             instagram: 'Reel / Post',
             youtube: 'Video',
@@ -368,6 +425,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       urlInput.value = clean;
       applyEnvatoAudioModeIfNeeded(clean);
       updateYtTrimVisibility(clean);
+      updateUrlActionBtn();
     } else {
       fallbackClipboard();
     }
@@ -395,6 +453,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           urlInput.value = clean;
           applyEnvatoAudioModeIfNeeded(clean);
           updateYtTrimVisibility(clean);
+          updateUrlActionBtn();
           detectedPill.textContent = '📋 Link pasted from clipboard';
           detectedPill.style.display = 'flex';
         }
@@ -443,6 +502,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     detectedDirectMediaUrl = null;
     applyEnvatoAudioModeIfNeeded(urlInput.value);
     updateYtTrimVisibility(urlInput.value);
+    updateUrlActionBtn();
   });
 
   detectActiveTabMedia();

@@ -192,15 +192,22 @@
     }
 
     .theme-dot {
-      width: 9px;
-      height: 9px;
+      width: 10px;
+      height: 10px;
       border-radius: 50%;
       cursor: pointer;
-      transition: transform 0.15s;
+      transition: transform 0.15s, box-shadow 0.15s;
+      border: 1.5px solid transparent;
     }
 
     .theme-dot:hover {
-      transform: scale(1.35);
+      transform: scale(1.25);
+    }
+
+    .theme-dot.active {
+      transform: scale(1.2);
+      border-color: var(--text-primary);
+      box-shadow: 0 0 0 2px var(--bg-input);
     }
 
     .status-card {
@@ -262,18 +269,39 @@
     .input-box {
       margin-bottom: 10px;
       position: relative;
+      display: flex;
+      align-items: center;
     }
 
     .input-box input {
       width: 100%;
-      padding: 8.5px 12px;
-      border-radius: 9px;
+      padding: 9px 48px 9px 12px;
+      border-radius: 10px;
       border: 1px solid var(--border-color);
       background: var(--bg-input);
       color: var(--text-primary);
       font-size: 11.5px;
       outline: none;
       transition: border-color 0.2s, box-shadow 0.2s;
+    }
+
+    .input-action-btn {
+      position: absolute;
+      right: 6px;
+      background: var(--bg-card);
+      color: var(--text-secondary);
+      border: 1px solid var(--border-color);
+      border-radius: 6px;
+      font-size: 10px;
+      font-weight: 600;
+      padding: 3px 7px;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+
+    .input-action-btn:hover {
+      color: var(--text-primary);
+      border-color: var(--accent-color);
     }
 
     .input-box input:focus {
@@ -355,6 +383,23 @@
       font-size: 11px;
       font-weight: 600;
       color: var(--text-primary);
+    }
+
+    .yt-trim-meta {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .yt-trim-duration {
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--status-text);
+      background: var(--status-bg);
+      border: 1px solid var(--status-border);
+      padding: 1px 6px;
+      border-radius: 999px;
+      display: none;
     }
 
     .yt-trim-clear {
@@ -705,6 +750,7 @@
 
   <div class="input-box">
     <input type="text" id="url-input" placeholder="Paste link (IG, YouTube, Spotify, Magnific, Flaticon, Envato)..." />
+    <button type="button" id="url-action-btn" class="input-action-btn" title="Paste or clear URL">Paste</button>
   </div>
 
   <!-- Format & Quality Selection Controls -->
@@ -724,8 +770,11 @@
   <!-- YouTube Timestamp Trim Controls -->
   <div id="yt-trim-box" class="yt-trim-box">
     <div class="yt-trim-header">
-      <span>✂️ Trim Section (Optional)</span>
-      <button type="button" id="yt-trim-clear" class="yt-trim-clear">Clear</button>
+      <span>✂️ Trim Section <span style="opacity:0.65;font-weight:500;">(MM:SS)</span></span>
+      <div class="yt-trim-meta">
+        <span id="yt-trim-duration" class="yt-trim-duration"></span>
+        <button type="button" id="yt-trim-clear" class="yt-trim-clear">Clear</button>
+      </div>
     </div>
     <div class="yt-trim-grid">
       <div class="yt-trim-field">
@@ -773,9 +822,9 @@
 
   <div id="msg"></div>
 
-  <!-- Extension Banner Ad -->
-  <div class="popup-banner-ad">
-    <div class="ad-tag">ADVERTISEMENT</div>
+  <!-- Extension Banner Ad (shown only when engine is offline) -->
+  <div id="popup-banner-ad" class="popup-banner-ad">
+    <div class="ad-tag">DESKTOP ENGINE</div>
     <div class="ad-content">
       <div class="ad-icon">
         <svg viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
@@ -789,7 +838,7 @@
   </div>
 
   <div class="links">
-    <a href="https://akashbenniamin.github.io/InstaGrab/" target="_blank" id="open-web">Open Full Web App</a>
+    <a href="https://akashbenniamin.github.io/InstaGrab/" target="_blank" id="open-web">Open Full Web App ↗</a>
   </div>
 
   <script src="popup.js"></script>

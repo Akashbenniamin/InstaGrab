@@ -649,8 +649,11 @@
       ${isYoutube ? `
         <div class="instagrab-mp-trim">
           <div class="instagrab-mp-trim-head">
-            <span>✂️ Trim Section (Optional)</span>
-            <button type="button" class="instagrab-mp-trim-clear">Clear</button>
+            <span>✂️ Trim <span style="opacity:0.65;font-weight:500;">(MM:SS)</span></span>
+            <div class="instagrab-mp-trim-meta">
+              <span class="instagrab-mp-trim-dur"></span>
+              <button type="button" class="instagrab-mp-trim-clear">Clear</button>
+            </div>
           </div>
           <div class="instagrab-mp-trim-grid">
             <div class="instagrab-mp-trim-col">
@@ -686,6 +689,22 @@
     const startInput = panel.querySelector('.instagrab-mp-start');
     const endInput = panel.querySelector('.instagrab-mp-end');
     const clearTrimBtn = panel.querySelector('.instagrab-mp-trim-clear');
+    const durBadge = panel.querySelector('.instagrab-mp-trim-dur');
+
+    function updatePanelDuration() {
+      if (!durBadge) return;
+      const sSec = parsePanelTimestampSec(startInput ? startInput.value : '');
+      const eSec = parsePanelTimestampSec(endInput ? endInput.value : '');
+      if (sSec !== null && eSec !== null && !Number.isNaN(sSec) && !Number.isNaN(eSec) && eSec > sSec) {
+        const diff = Math.round(eSec - sSec);
+        const m = Math.floor(diff / 60);
+        const s = diff % 60;
+        durBadge.textContent = m > 0 ? `${m}m ${s}s` : `${s}s`;
+        durBadge.style.display = 'inline-block';
+      } else {
+        durBadge.style.display = 'none';
+      }
+    }
 
     function savePrefs() {
       if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
@@ -721,6 +740,7 @@
       } else {
         dlBtnSpan.textContent = selectedFormat === 'audio' ? 'Download Audio (MP3)' : (label !== 'Download' ? `Download ${label}` : 'Download Video');
       }
+      updatePanelDuration();
     }
 
     refreshQualityAndButton();

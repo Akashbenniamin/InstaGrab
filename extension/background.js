@@ -1,8 +1,9 @@
 // InstaGrab - Background Service Worker (Manifest V3)
 const HELPER_BASE = 'http://127.0.0.1:18765';
 let cachedToken = null;
-let currentDownload = null; // { downloadId, state, progress, speed, eta, filename, error }
+let currentDownload = null; // { downloadId, tabId, state, progress, speed, eta, filename, error }
 let activeChromeDownloadId = null; // Tracks active browser download for cancellation
+const cancelledDownloadIds = new Set(); // Prevents in-flight status polls from overwriting cancellation
 
 // Auto-pair with Desktop Engine
 async function getAuthToken() {
@@ -220,7 +221,9 @@ async function pollDownloadStatus(downloadId, token, tabId) {
   let completedFiles = null;
 
   while (Date.now() - startTime < 300000) { // 5 minute timeout for large files
+    if (cancelledDownloadIds.has(downloadId)) return;
     await new Promise(r => setTimeout(r, 350));
+    if (cancelledDownloadIds.has(downloadId)) return;
 
     try {
       const sResp = await fetch(`${HELPER_BASE}/api/download/${downloadId}/status`, {
@@ -230,11 +233,15 @@ async function pollDownloadStatus(downloadId, token, tabId) {
         }
       });
 
+      if (cancelledDownloadIds.has(downloadId)) return;
+
       if (sResp.ok) {
         const status = await sResp.json();
+        if (cancelledDownloadIds.has(downloadId)) return;
         
         currentDownload = {
           downloadId,
+          tabId,
           state: status.state,
           progress: status.progress || 0,
           speed: status.speed || '',
@@ -450,6 +457,7 @@ async function startDownload(url, formatType, quality, tabId = null, options = {
 
     currentDownload = {
       downloadId,
+      tabId,
       state: 'extracting',
       progress: 0,
       speed: '',
@@ -715,9 +723,28 @@ async function cancelActiveDownload() {
     return { success: false, error: 'No active download to cancel' };
   }
   const dlId = currentDownload.downloadId;
-  const token = await getAuthToken();
+  const targetTabId = currentDownload.tabId || null;
+  cancelledDownloadIds.add(dlId);
 
-  // 1. Cancel in desktop helper engine
+  // Immediately update UI state before network calls so cancellation feels instant
+  currentDownload = {
+    downloadId: dlId,
+    tabId: targetTabId,
+    state: 'error',
+    error: 'Download cancelled by user'
+  };
+  broadcastProgress(currentDownload, targetTabId);
+
+  // Cancel in Chrome downloads if browser stream is active
+  if (activeChromeDownloadId && chrome.downloads && chrome.downloads.cancel) {
+    try {
+      chrome.downloads.cancel(activeChromeDownloadId, () => {});
+    } catch (_) {}
+    activeChromeDownloadId = null;
+  }
+
+  // Cancel in desktop helper engine
+  const token = await getAuthToken();
   if (token) {
     try {
       await fetch(`${HELPER_BASE}/api/download/${dlId}/cancel`, {
@@ -732,27 +759,12 @@ async function cancelActiveDownload() {
     }
   }
 
-  // 2. Cancel in Chrome downloads if browser stream is active
-  if (activeChromeDownloadId && chrome.downloads && chrome.downloads.cancel) {
-    try {
-      chrome.downloads.cancel(activeChromeDownloadId, () => {});
-    } catch (_) {}
-    activeChromeDownloadId = null;
-  }
-
-  // 3. Update state and broadcast cancellation
-  currentDownload = {
-    downloadId: dlId,
-    state: 'error',
-    error: 'Download cancelled by user'
-  };
-  broadcastProgress(currentDownload, null);
-
   setTimeout(() => {
     if (currentDownload && currentDownload.downloadId === dlId) {
       currentDownload = null;
     }
-  }, 4000);
+    cancelledDownloadIds.delete(dlId);
+  }, 5000);
 
   return { success: true };
 }

@@ -1432,13 +1432,15 @@ div.showcase__item:hover .instagrab-card-bar {
 .instagrab-mini-panel {
   position: fixed !important;
   z-index: 2147483647 !important;
-  width: 268px !important;
-  background: #161118 !important;
+  width: 280px !important;
+  background: rgba(22, 17, 24, 0.96) !important;
+  backdrop-filter: blur(18px) !important;
+  -webkit-backdrop-filter: blur(18px) !important;
   color: #ffedd5 !important;
   border: 1px solid rgba(244, 63, 94, 0.35) !important;
   border-radius: 14px !important;
-  padding: 12px !important;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.06) !important;
+  padding: 13px !important;
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.08) inset !important;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
   font-size: 12px !important;
   line-height: 1.4 !important;
@@ -1569,6 +1571,23 @@ div.showcase__item:hover .instagrab-card-bar {
   font-size: 10.5px !important;
   font-weight: 600 !important;
   color: #fcd34d !important;
+}
+
+.instagrab-mp-trim-meta {
+  display: flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+}
+
+.instagrab-mp-trim-dur {
+  font-size: 9.5px !important;
+  font-weight: 700 !important;
+  color: #fcd34d !important;
+  background: rgba(245, 158, 11, 0.15) !important;
+  border: 1px solid rgba(245, 158, 11, 0.3) !important;
+  padding: 1px 6px !important;
+  border-radius: 999px !important;
+  display: none;
 }
 
 .instagrab-mp-trim-clear {
