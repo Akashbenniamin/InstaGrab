@@ -195,11 +195,40 @@ class Downloader:
         self.active_downloads = {}
         self.active_downloads_lock = threading.Lock()
 
-    def start_download(self, url: str, download_id: str, format_type: str = 'video', quality: str = 'best', item_index: int = None, as_zip: bool = True, direct_media_url: str = None) -> None:
+    @staticmethod
+    def _parse_timestamp(val):
+        """Parse timestamp (seconds, MM:SS, or HH:MM:SS) into float seconds, or None if empty."""
+        if val is None:
+            return None
+        if isinstance(val, (int, float)):
+            return max(0.0, float(val))
+        s = str(val).strip()
+        if not s:
+            return None
+        if ':' in s:
+            parts = s.split(':')
+            if len(parts) > 3:
+                raise ValueError(f"Invalid timestamp format: {s}")
+            total = 0.0
+            for p in parts:
+                total = total * 60.0 + float(p.strip())
+            return max(0.0, total)
+        return max(0.0, float(s))
+
+    @staticmethod
+    def _format_timestamp_label(sec: float) -> str:
+        total = max(0, int(round(sec)))
+        h, rem = divmod(total, 3600)
+        m, s = divmod(rem, 60)
+        if h > 0:
+            return f"{h}h{m:02d}m{s:02d}s"
+        return f"{m:02d}m{s:02d}s"
+
+    def start_download(self, url: str, download_id: str, format_type: str = 'video', quality: str = 'best', item_index: int = None, as_zip: bool = True, direct_media_url: str = None, start_time=None, end_time=None) -> None:
         self.progress_store.create(download_id)
         thread = threading.Thread(
             target=self._download_thread,
-            args=(url, download_id, format_type, quality, item_index, as_zip, direct_media_url),
+            args=(url, download_id, format_type, quality, item_index, as_zip, direct_media_url, start_time, end_time),
             daemon=True
         )
         thread.start()
@@ -472,7 +501,7 @@ class Downloader:
         except Exception as e:
             return False, str(e)
 
-    def _download_thread(self, url: str, download_id: str, format_type: str = 'video', quality: str = 'best', item_index: int = None, as_zip: bool = True, direct_media_url: str = None):
+    def _download_thread(self, url: str, download_id: str, format_type: str = 'video', quality: str = 'best', item_index: int = None, as_zip: bool = True, direct_media_url: str = None, start_time=None, end_time=None):
         is_valid, err_msg, platform = validate_media_url(url)
         if not is_valid:
             self.progress_store.update(download_id, state='error', error=err_msg, errorType='unknown')
@@ -645,13 +674,32 @@ class Downloader:
         except Exception:
             pass
 
+        start_sec = None
+        end_sec = None
+        if platform == 'youtube' and (start_time is not None or end_time is not None):
+            try:
+                start_sec = self._parse_timestamp(start_time)
+                end_sec = self._parse_timestamp(end_time)
+            except Exception as ts_err:
+                self.progress_store.update(download_id, state='error', error=f"Invalid timestamp: {ts_err}", errorType='unknown')
+                return
+            if start_sec is not None and end_sec is not None and start_sec >= end_sec:
+                self.progress_store.update(download_id, state='error', error="Start timestamp must be before end timestamp.", errorType='unknown')
+                return
+
+        clip_tag = ''
+        if platform == 'youtube' and (start_sec is not None or end_sec is not None):
+            clip_s = self._format_timestamp_label(start_sec or 0.0)
+            clip_e = self._format_timestamp_label(end_sec) if end_sec is not None else 'end'
+            clip_tag = f" [{clip_s}-{clip_e}]"
+
         # Smart naming to prevent collisions when downloading multiple qualities/formats
         if format_type == 'audio':
-            tmpl = '%(title)s [Audio].%(ext)s'
+            tmpl = f'%(title)s [Audio]{clip_tag}.%(ext)s'
         elif quality and quality != 'best':
-            tmpl = f'%(title)s [{quality}].%(ext)s'
+            tmpl = f'%(title)s [{quality}]{clip_tag}.%(ext)s'
         else:
-            tmpl = '%(title)s%(height& [{}p]|)s.%(ext)s'
+            tmpl = f'%(title)s%(height& [{{}}p]|)s{clip_tag}.%(ext)s'
 
         outtmpl = os.path.join(job_temp_dir, tmpl)
         
@@ -676,9 +724,16 @@ class Downloader:
             'source_address': '0.0.0.0',
         }
 
-        # Apply chunking exclusively to YouTube to bypass DASH rate-limiting without breaking HLS range requests on Pinterest/Instagram
+        # Apply chunking and optional timestamp range trimming to YouTube
         if platform == 'youtube':
             ydl_opts['http_chunk_size'] = 10485760
+            if start_sec is not None or end_sec is not None:
+                from yt_dlp.utils import download_range_func
+                ydl_opts['download_ranges'] = download_range_func(
+                    None,
+                    [(start_sec or 0.0, end_sec if end_sec is not None else float('inf'))]
+                )
+                ydl_opts['force_keyframes_at_cuts'] = True
 
         # Set ffmpeg directory if found
         ffmpeg_dir = get_ffmpeg_dir() or ensure_ffmpeg()

@@ -402,6 +402,12 @@ async function startDownload(url, formatType, quality, tabId = null, options = {
     if (options.direct_media_url) {
       downloadPayload.direct_media_url = options.direct_media_url;
     }
+    if (options.start_time !== undefined && options.start_time !== null && String(options.start_time).trim() !== '') {
+      downloadPayload.start_time = String(options.start_time).trim();
+    }
+    if (options.end_time !== undefined && options.end_time !== null && String(options.end_time).trim() !== '') {
+      downloadPayload.end_time = String(options.end_time).trim();
+    }
 
     let resp = await fetch(`${HELPER_BASE}/api/download`, {
       method: 'POST',

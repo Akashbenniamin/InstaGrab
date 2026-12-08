@@ -337,6 +337,98 @@
       border-color: var(--accent-color);
     }
 
+    /* YouTube Timestamp Trim Box */
+    .yt-trim-box {
+      display: none;
+      margin-bottom: 10px;
+      padding: 8px 10px;
+      background: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: 10px;
+    }
+
+    .yt-trim-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 6px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .yt-trim-clear {
+      background: none;
+      border: none;
+      color: var(--text-secondary);
+      font-size: 10px;
+      cursor: pointer;
+      text-decoration: underline;
+    }
+
+    .yt-trim-clear:hover {
+      color: var(--accent-color);
+    }
+
+    .yt-trim-grid {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .yt-trim-field {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .yt-trim-field label {
+      font-size: 10px;
+      color: var(--text-secondary);
+      font-weight: 600;
+    }
+
+    .yt-trim-input-wrap {
+      display: flex;
+      align-items: center;
+      background: var(--bg-input);
+      border: 1px solid var(--border-color);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+
+    .yt-trim-input-wrap:focus-within {
+      border-color: var(--accent-color);
+    }
+
+    .yt-trim-input-wrap input {
+      width: 100%;
+      padding: 5px 6px;
+      background: transparent;
+      border: none;
+      color: var(--text-primary);
+      font-size: 11px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      outline: none;
+    }
+
+    .yt-trim-now {
+      background: transparent;
+      border: none;
+      border-left: 1px solid var(--border-color);
+      color: var(--accent-color);
+      font-size: 9.5px;
+      font-weight: 700;
+      padding: 5px 6px;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .yt-trim-now:hover {
+      background: var(--status-bg);
+    }
+
     .btn-grab {
       width: 100%;
       padding: 10px;
@@ -627,6 +719,30 @@
       <option value="720p">720p</option>
       <option value="480p">480p</option>
     </select>
+  </div>
+
+  <!-- YouTube Timestamp Trim Controls -->
+  <div id="yt-trim-box" class="yt-trim-box">
+    <div class="yt-trim-header">
+      <span>✂️ Trim Section (Optional)</span>
+      <button type="button" id="yt-trim-clear" class="yt-trim-clear">Clear</button>
+    </div>
+    <div class="yt-trim-grid">
+      <div class="yt-trim-field">
+        <label for="yt-start-time">Start</label>
+        <div class="yt-trim-input-wrap">
+          <input type="text" id="yt-start-time" placeholder="0:00" />
+          <button type="button" id="yt-start-now" class="yt-trim-now" title="Use current video time">Now</button>
+        </div>
+      </div>
+      <div class="yt-trim-field">
+        <label for="yt-end-time">End</label>
+        <div class="yt-trim-input-wrap">
+          <input type="text" id="yt-end-time" placeholder="End" />
+          <button type="button" id="yt-end-now" class="yt-trim-now" title="Use current video time">Now</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <button id="download-btn" class="btn-grab">

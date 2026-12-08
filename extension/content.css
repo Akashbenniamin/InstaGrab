@@ -1427,3 +1427,259 @@ div.showcase__item:hover .instagrab-card-bar {
   background: #10b981 !important;
   box-shadow: 0 4px 14px rgba(16, 185, 129, 0.4) !important;
 }
+
+/* ================= 4. MINI FLOATING SETTINGS PANEL ================= */
+.instagrab-mini-panel {
+  position: fixed !important;
+  z-index: 2147483647 !important;
+  width: 268px !important;
+  background: #161118 !important;
+  color: #ffedd5 !important;
+  border: 1px solid rgba(244, 63, 94, 0.35) !important;
+  border-radius: 14px !important;
+  padding: 12px !important;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.06) !important;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+  font-size: 12px !important;
+  line-height: 1.4 !important;
+  box-sizing: border-box !important;
+  animation: instagrab-panel-in 0.14s cubic-bezier(0.16, 1, 0.3, 1) !important;
+}
+
+@keyframes instagrab-panel-in {
+  from { opacity: 0; transform: translateY(-4px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.instagrab-mini-panel * {
+  box-sizing: border-box !important;
+}
+
+.instagrab-mp-header {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  margin-bottom: 10px !important;
+}
+
+.instagrab-mp-title {
+  display: flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  color: #ffffff !important;
+}
+
+.instagrab-mp-dot {
+  width: 8px !important;
+  height: 8px !important;
+  border-radius: 50% !important;
+  background: linear-gradient(135deg, #f59e0b 0%, #f43f5e 100%) !important;
+}
+
+.instagrab-mp-close {
+  background: rgba(255, 255, 255, 0.07) !important;
+  border: none !important;
+  color: #cbd5e1 !important;
+  width: 22px !important;
+  height: 22px !important;
+  border-radius: 6px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  cursor: pointer !important;
+  font-size: 14px !important;
+  line-height: 1 !important;
+  padding: 0 !important;
+}
+
+.instagrab-mp-close:hover {
+  background: rgba(244, 63, 94, 0.25) !important;
+  color: #ffffff !important;
+}
+
+.instagrab-mp-row {
+  display: flex !important;
+  gap: 6px !important;
+  align-items: center !important;
+  margin-bottom: 10px !important;
+}
+
+.instagrab-mp-pills {
+  display: flex !important;
+  flex: 1 !important;
+  background: #241822 !important;
+  border: 1px solid #3d1a33 !important;
+  border-radius: 9px !important;
+  padding: 2px !important;
+  gap: 2px !important;
+}
+
+.instagrab-mp-pill {
+  flex: 1 !important;
+  border: none !important;
+  background: transparent !important;
+  color: #f472b6 !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  padding: 5px 6px !important;
+  border-radius: 7px !important;
+  cursor: pointer !important;
+  transition: all 0.14s ease !important;
+  text-align: center !important;
+}
+
+.instagrab-mp-pill.active {
+  background: linear-gradient(135deg, #f59e0b 0%, #f43f5e 100%) !important;
+  color: #ffffff !important;
+}
+
+.instagrab-mp-select {
+  width: 100% !important;
+  background: #241822 !important;
+  color: #ffedd5 !important;
+  border: 1px solid #3d1a33 !important;
+  border-radius: 9px !important;
+  padding: 6px 8px !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  outline: none !important;
+  cursor: pointer !important;
+  margin-bottom: 10px !important;
+}
+
+.instagrab-mp-select:focus {
+  border-color: #f43f5e !important;
+}
+
+.instagrab-mp-trim {
+  background: rgba(255, 255, 255, 0.03) !important;
+  border: 1px solid #3d1a33 !important;
+  border-radius: 10px !important;
+  padding: 8px !important;
+  margin-bottom: 10px !important;
+}
+
+.instagrab-mp-trim-head {
+  display: flex !important;
+  justify-content: space-between !important;
+  align-items: center !important;
+  margin-bottom: 6px !important;
+  font-size: 10.5px !important;
+  font-weight: 600 !important;
+  color: #fcd34d !important;
+}
+
+.instagrab-mp-trim-clear {
+  background: none !important;
+  border: none !important;
+  color: #94a3b8 !important;
+  font-size: 10px !important;
+  cursor: pointer !important;
+  text-decoration: underline !important;
+  padding: 0 !important;
+}
+
+.instagrab-mp-trim-clear:hover {
+  color: #ffffff !important;
+}
+
+.instagrab-mp-trim-grid {
+  display: flex !important;
+  gap: 6px !important;
+}
+
+.instagrab-mp-trim-col {
+  flex: 1 !important;
+  min-width: 0 !important;
+}
+
+.instagrab-mp-trim-col label {
+  display: block !important;
+  font-size: 9.5px !important;
+  color: #f472b6 !important;
+  font-weight: 600 !important;
+  margin-bottom: 3px !important;
+}
+
+.instagrab-mp-ts-wrap {
+  display: flex !important;
+  align-items: center !important;
+  background: #241822 !important;
+  border: 1px solid #3d1a33 !important;
+  border-radius: 7px !important;
+  overflow: hidden !important;
+}
+
+.instagrab-mp-ts-wrap:focus-within {
+  border-color: #f43f5e !important;
+}
+
+.instagrab-mp-ts-wrap input {
+  width: 100% !important;
+  min-width: 0 !important;
+  background: transparent !important;
+  border: none !important;
+  color: #ffffff !important;
+  font-size: 11px !important;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace !important;
+  padding: 4px 6px !important;
+  outline: none !important;
+}
+
+.instagrab-mp-now {
+  background: rgba(244, 63, 94, 0.14) !important;
+  border: none !important;
+  border-left: 1px solid #3d1a33 !important;
+  color: #fb7185 !important;
+  font-size: 9.5px !important;
+  font-weight: 700 !important;
+  padding: 4px 6px !important;
+  cursor: pointer !important;
+  flex-shrink: 0 !important;
+}
+
+.instagrab-mp-now:hover {
+  background: rgba(244, 63, 94, 0.28) !important;
+  color: #ffffff !important;
+}
+
+.instagrab-mp-err {
+  color: #f87171 !important;
+  font-size: 10.5px !important;
+  font-weight: 600 !important;
+  margin-bottom: 8px !important;
+  display: none;
+}
+
+.instagrab-mp-dl {
+  width: 100% !important;
+  padding: 8px 12px !important;
+  border: none !important;
+  border-radius: 9px !important;
+  background: linear-gradient(135deg, #f59e0b 0%, #f43f5e 100%) !important;
+  color: #ffffff !important;
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  cursor: pointer !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 6px !important;
+  box-shadow: 0 4px 14px rgba(244, 63, 94, 0.35) !important;
+  transition: opacity 0.15s, transform 0.15s !important;
+}
+
+.instagrab-mp-dl:hover {
+  opacity: 0.94 !important;
+  transform: translateY(-1px) !important;
+}
+
+.instagrab-mp-dl svg {
+  width: 14px !important;
+  height: 14px !important;
+  stroke: #ffffff !important;
+  stroke-width: 2.3 !important;
+  fill: none !important;
+}

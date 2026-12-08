@@ -378,12 +378,37 @@
   let currentActiveButton = null;
   let currentActiveButtonOriginal = '';
 
+  function formatYtSeconds(sec) {
+    if (typeof sec !== 'number' || !isFinite(sec) || sec < 0) return '0:00';
+    const total = Math.floor(sec);
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    if (h > 0) {
+      return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    }
+    return `${m}:${String(s).padStart(2, '0')}`;
+  }
+
+  function getActiveYoutubeTime() {
+    const videos = Array.from(document.querySelectorAll('video.html5-main-video, ytd-reel-video-renderer[is-active] video, video'));
+    const active = videos.find(v => !v.paused && v.offsetWidth > 0) || videos.find(v => v.offsetWidth > 0 && v.duration > 0) || videos[0];
+    if (active && isFinite(active.currentTime)) {
+      return { seconds: active.currentTime, formatted: formatYtSeconds(active.currentTime) };
+    }
+    return { seconds: 0, formatted: '0:00' };
+  }
+
   // Listen for messages from popup and background service worker
   if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage) {
     chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (msg && msg.action === 'detectCurrentMedia') {
         const detected = detectActiveMediaOnPage();
         sendResponse(detected);
+        return true;
+      }
+      if (msg && msg.action === 'getYoutubeCurrentTime') {
+        sendResponse(getActiveYoutubeTime());
         return true;
       }
       if (msg && msg.action === 'convertImageToPng') {
@@ -539,10 +564,291 @@
     return rawUrl;
   }
 
+  let activePanelCleanup = null;
+  let activePanelAnchorBtn = null;
+
+  function closeDownloadSettingsPanel() {
+    const existing = document.getElementById('instagrab-mini-panel');
+    if (existing) existing.remove();
+    if (activePanelCleanup) {
+      activePanelCleanup();
+      activePanelCleanup = null;
+    }
+    activePanelAnchorBtn = null;
+  }
+
+  function parsePanelTimestampSec(val) {
+    const s = (val || '').trim();
+    if (!s) return null;
+    if (!/^\d+(?::\d{1,2}){0,2}(?:\.\d+)?$/.test(s)) return NaN;
+    const parts = s.split(':').map(Number);
+    if (parts.some(isNaN)) return NaN;
+    return parts.reduce((acc, p) => acc * 60 + p, 0);
+  }
+
+  async function openDownloadSettingsPanel(url, button, label = 'Download', extraOptions = {}) {
+    if (button && activePanelAnchorBtn === button && document.getElementById('instagrab-mini-panel')) {
+      closeDownloadSettingsPanel();
+      return;
+    }
+    closeDownloadSettingsPanel();
+
+    const prefs = await getUserPreferences();
+    const isAudioPlatform = url && (
+      url.includes('envato.com') ||
+      url.includes('audiojungle.net') ||
+      url.includes('envatousercontent.com') ||
+      url.includes('epidemicsound.com') ||
+      url.includes('spotify.com')
+    );
+    const isVisualPlatform = url && (
+      url.includes('magnific.') ||
+      url.includes('freepik.com') ||
+      url.includes('cdnpk.net') ||
+      url.includes('flaticon.com')
+    );
+    const isYoutube = url && (url.toLowerCase().includes('youtube.com/') || url.toLowerCase().includes('youtu.be/'));
+
+    let selectedFormat = extraOptions.format_type || (isAudioPlatform ? 'audio' : (isVisualPlatform ? 'video' : prefs.format_type));
+    let selectedQuality = extraOptions.quality || prefs.quality;
+
+    const VIDEO_QUALITIES = [
+      { value: 'best', label: 'Best Quality (Up to 4K)' },
+      { value: '2160p', label: '4K UHD (2160p)' },
+      { value: '1440p', label: '2K QHD (1440p)' },
+      { value: '1080p', label: '1080p FHD' },
+      { value: '720p', label: '720p HD' },
+      { value: '480p', label: '480p SD' },
+      { value: '360p', label: '360p Compact' }
+    ];
+    const AUDIO_QUALITIES = [
+      { value: 'best', label: 'Best (320k)' },
+      { value: '320k', label: '320 kbps' },
+      { value: '192k', label: '192 kbps' },
+      { value: '128k', label: '128 kbps' }
+    ];
+
+    const panel = document.createElement('div');
+    panel.id = 'instagrab-mini-panel';
+    panel.className = 'instagrab-mini-panel';
+    panel.innerHTML = `
+      <div class="instagrab-mp-header">
+        <div class="instagrab-mp-title">
+          <span class="instagrab-mp-dot"></span>
+          <span>InstaGrab Settings</span>
+        </div>
+        <button type="button" class="instagrab-mp-close" title="Close">×</button>
+      </div>
+      <div class="instagrab-mp-row">
+        <div class="instagrab-mp-pills">
+          <button type="button" class="instagrab-mp-pill" data-fmt="video">🎬 Video</button>
+          <button type="button" class="instagrab-mp-pill" data-fmt="audio">🎵 Audio</button>
+        </div>
+      </div>
+      <select class="instagrab-mp-select"></select>
+      ${isYoutube ? `
+        <div class="instagrab-mp-trim">
+          <div class="instagrab-mp-trim-head">
+            <span>✂️ Trim Section (Optional)</span>
+            <button type="button" class="instagrab-mp-trim-clear">Clear</button>
+          </div>
+          <div class="instagrab-mp-trim-grid">
+            <div class="instagrab-mp-trim-col">
+              <label>Start</label>
+              <div class="instagrab-mp-ts-wrap">
+                <input type="text" class="instagrab-mp-start" placeholder="0:00" />
+                <button type="button" class="instagrab-mp-now" data-target="start" title="Use current video time">Now</button>
+              </div>
+            </div>
+            <div class="instagrab-mp-trim-col">
+              <label>End</label>
+              <div class="instagrab-mp-ts-wrap">
+                <input type="text" class="instagrab-mp-end" placeholder="End" />
+                <button type="button" class="instagrab-mp-now" data-target="end" title="Use current video time">Now</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ` : ''}
+      <div class="instagrab-mp-err"></div>
+      <button type="button" class="instagrab-mp-dl">${DOWNLOAD_ICON} <span>Download</span></button>
+    `;
+
+    panel.addEventListener('click', (e) => e.stopPropagation());
+    panel.addEventListener('mousedown', (e) => e.stopPropagation());
+
+    const closeBtn = panel.querySelector('.instagrab-mp-close');
+    const pills = Array.from(panel.querySelectorAll('.instagrab-mp-pill'));
+    const qualitySelect = panel.querySelector('.instagrab-mp-select');
+    const dlBtn = panel.querySelector('.instagrab-mp-dl');
+    const dlBtnSpan = dlBtn.querySelector('span');
+    const errEl = panel.querySelector('.instagrab-mp-err');
+    const startInput = panel.querySelector('.instagrab-mp-start');
+    const endInput = panel.querySelector('.instagrab-mp-end');
+    const clearTrimBtn = panel.querySelector('.instagrab-mp-trim-clear');
+
+    function savePrefs() {
+      if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+        chrome.storage.local.set({ pref_format: selectedFormat, pref_quality: selectedQuality });
+      }
+    }
+
+    function refreshQualityAndButton() {
+      pills.forEach(p => {
+        p.classList.toggle('active', p.dataset.fmt === selectedFormat);
+      });
+      const list = selectedFormat === 'audio' ? AUDIO_QUALITIES : VIDEO_QUALITIES;
+      qualitySelect.innerHTML = '';
+      let matched = false;
+      list.forEach(q => {
+        const opt = document.createElement('option');
+        opt.value = q.value;
+        opt.textContent = q.label;
+        if (q.value === selectedQuality) {
+          opt.selected = true;
+          matched = true;
+        }
+        qualitySelect.appendChild(opt);
+      });
+      if (!matched) {
+        selectedQuality = 'best';
+        qualitySelect.value = 'best';
+      }
+
+      const hasTrim = isYoutube && ((startInput && startInput.value.trim()) || (endInput && endInput.value.trim()));
+      if (hasTrim) {
+        dlBtnSpan.textContent = selectedFormat === 'audio' ? 'Download Clip (MP3)' : 'Download Clip (MP4)';
+      } else {
+        dlBtnSpan.textContent = selectedFormat === 'audio' ? 'Download Audio (MP3)' : (label !== 'Download' ? `Download ${label}` : 'Download Video');
+      }
+    }
+
+    refreshQualityAndButton();
+
+    pills.forEach(p => {
+      p.addEventListener('click', () => {
+        selectedFormat = p.dataset.fmt;
+        selectedQuality = 'best';
+        refreshQualityAndButton();
+        savePrefs();
+      });
+    });
+
+    qualitySelect.addEventListener('change', () => {
+      selectedQuality = qualitySelect.value;
+      savePrefs();
+    });
+
+    if (isYoutube) {
+      panel.querySelectorAll('.instagrab-mp-now').forEach(nowBtn => {
+        nowBtn.addEventListener('click', () => {
+          const t = getActiveYoutubeTime().formatted;
+          if (nowBtn.dataset.target === 'start' && startInput) startInput.value = t;
+          if (nowBtn.dataset.target === 'end' && endInput) endInput.value = t;
+          if (errEl) errEl.style.display = 'none';
+          refreshQualityAndButton();
+        });
+      });
+      if (clearTrimBtn) {
+        clearTrimBtn.addEventListener('click', () => {
+          if (startInput) startInput.value = '';
+          if (endInput) endInput.value = '';
+          if (errEl) errEl.style.display = 'none';
+          refreshQualityAndButton();
+        });
+      }
+      [startInput, endInput].forEach(inp => {
+        if (inp) {
+          inp.addEventListener('input', () => {
+            if (errEl) errEl.style.display = 'none';
+            refreshQualityAndButton();
+          });
+        }
+      });
+    }
+
+    closeBtn.addEventListener('click', closeDownloadSettingsPanel);
+
+    dlBtn.addEventListener('click', () => {
+      const nextOptions = { ...extraOptions, format_type: selectedFormat, quality: selectedQuality, _confirmed: true };
+      if (isYoutube) {
+        const sRaw = startInput ? startInput.value.trim() : '';
+        const eRaw = endInput ? endInput.value.trim() : '';
+        const sSec = parsePanelTimestampSec(sRaw);
+        const eSec = parsePanelTimestampSec(eRaw);
+        if (Number.isNaN(sSec) || Number.isNaN(eSec)) {
+          errEl.textContent = 'Invalid timestamp. Use SS, MM:SS, or HH:MM:SS.';
+          errEl.style.display = 'block';
+          return;
+        }
+        if (sSec !== null && eSec !== null && sSec >= eSec) {
+          errEl.textContent = 'Start time must be before End time.';
+          errEl.style.display = 'block';
+          return;
+        }
+        if (sRaw) nextOptions.start_time = sRaw;
+        if (eRaw) nextOptions.end_time = eRaw;
+      }
+      savePrefs();
+      closeDownloadSettingsPanel();
+      downloadMedia(url, button, label, nextOptions);
+    });
+
+    document.body.appendChild(panel);
+    activePanelAnchorBtn = button || null;
+
+    // Position panel smartly near clicked button within viewport
+    const pw = panel.offsetWidth || 268;
+    const ph = panel.offsetHeight || 200;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    if (button && button.getBoundingClientRect) {
+      const rect = button.getBoundingClientRect();
+      let top = rect.bottom + 8;
+      if (top + ph > vh - 12) {
+        top = rect.top - ph - 8;
+      }
+      top = Math.max(12, Math.min(vh - ph - 12, top));
+
+      let left = rect.right - pw;
+      if (left < 12) left = rect.left;
+      left = Math.max(12, Math.min(vw - pw - 12, left));
+
+      panel.style.top = `${Math.round(top)}px`;
+      panel.style.left = `${Math.round(left)}px`;
+    } else {
+      panel.style.bottom = '24px';
+      panel.style.right = '24px';
+    }
+
+    const onOutsideClick = (e) => {
+      if (!panel.contains(e.target) && (!button || !button.contains(e.target))) {
+        closeDownloadSettingsPanel();
+      }
+    };
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') closeDownloadSettingsPanel();
+    };
+    setTimeout(() => {
+      document.addEventListener('click', onOutsideClick, true);
+      document.addEventListener('keydown', onKeyDown, true);
+    }, 0);
+    activePanelCleanup = () => {
+      document.removeEventListener('click', onOutsideClick, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
+  }
+
   // Trigger download via Background Service Worker -> Browser Download Manager
   async function downloadMedia(url, button, label = 'Download', extraOptions = {}) {
     if (button && button.classList.contains('instagrab-loading')) return;
     url = normalizeMediaUrl(url);
+
+    if (!extraOptions._confirmed) {
+      openDownloadSettingsPanel(url, button, label, extraOptions);
+      return;
+    }
 
     if (button) {
       currentActiveButton = button;

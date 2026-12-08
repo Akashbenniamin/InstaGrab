@@ -16,6 +16,54 @@ document.addEventListener('DOMContentLoaded', async () => {
   const progFill = document.getElementById('prog-fill');
   const progSpeed = document.getElementById('prog-speed');
   const progEta = document.getElementById('prog-eta');
+  const ytTrimBox = document.getElementById('yt-trim-box');
+  const ytStartInput = document.getElementById('yt-start-time');
+  const ytEndInput = document.getElementById('yt-end-time');
+  const ytStartNowBtn = document.getElementById('yt-start-now');
+  const ytEndNowBtn = document.getElementById('yt-end-now');
+  const ytTrimClearBtn = document.getElementById('yt-trim-clear');
+
+  function isYoutubeUrl(uStr) {
+    if (!uStr) return false;
+    const lower = uStr.toLowerCase();
+    return lower.includes('youtube.com/') || lower.includes('youtu.be/');
+  }
+
+  function updateYtTrimVisibility(uStr) {
+    if (!ytTrimBox) return;
+    ytTrimBox.style.display = isYoutubeUrl(uStr) ? 'block' : 'none';
+  }
+
+  function parseTimestampSec(val) {
+    const s = (val || '').trim();
+    if (!s) return null;
+    if (!/^\d+(?::\d{1,2}){0,2}(?:\.\d+)?$/.test(s)) return NaN;
+    const parts = s.split(':').map(Number);
+    if (parts.some(isNaN)) return NaN;
+    return parts.reduce((acc, p) => acc * 60 + p, 0);
+  }
+
+  function fillCurrentYtTime(targetInput) {
+    if (!chrome.tabs || !chrome.tabs.query || !targetInput) return;
+    chrome.tabs.query({ active: true, lastFocusedWindow: true }, (tabs) => {
+      const tab = tabs && tabs[0];
+      if (!tab || !tab.id) return;
+      chrome.tabs.sendMessage(tab.id, { action: 'getYoutubeCurrentTime' }, (res) => {
+        if (!chrome.runtime.lastError && res && res.formatted) {
+          targetInput.value = res.formatted;
+        }
+      });
+    });
+  }
+
+  if (ytStartNowBtn) ytStartNowBtn.addEventListener('click', () => fillCurrentYtTime(ytStartInput));
+  if (ytEndNowBtn) ytEndNowBtn.addEventListener('click', () => fillCurrentYtTime(ytEndInput));
+  if (ytTrimClearBtn) {
+    ytTrimClearBtn.addEventListener('click', () => {
+      if (ytStartInput) ytStartInput.value = '';
+      if (ytEndInput) ytEndInput.value = '';
+    });
+  }
 
   let currentFormat = 'video';
   let currentTheme = 'sunset';
@@ -286,6 +334,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           urlInput.value = res.url;
           detectedDirectMediaUrl = res.direct_media_url || null;
           applyEnvatoAudioModeIfNeeded(res.url);
+          updateYtTrimVisibility(res.url);
           const platformMap = {
             instagram: 'Reel / Post',
             youtube: 'Video',
@@ -318,6 +367,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (clean && !isGenericHomepage(clean)) {
       urlInput.value = clean;
       applyEnvatoAudioModeIfNeeded(clean);
+      updateYtTrimVisibility(clean);
     } else {
       fallbackClipboard();
     }
@@ -344,6 +394,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (clean && !isGenericHomepage(clean)) {
           urlInput.value = clean;
           applyEnvatoAudioModeIfNeeded(clean);
+          updateYtTrimVisibility(clean);
           detectedPill.textContent = '📋 Link pasted from clipboard';
           detectedPill.style.display = 'flex';
         }
@@ -391,6 +442,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   urlInput.addEventListener('input', () => {
     detectedDirectMediaUrl = null;
     applyEnvatoAudioModeIfNeeded(urlInput.value);
+    updateYtTrimVisibility(urlInput.value);
   });
 
   detectActiveTabMedia();
@@ -410,17 +462,34 @@ document.addEventListener('DOMContentLoaded', async () => {
       return;
     }
 
+    const options = {};
+    if (detectedDirectMediaUrl) {
+      options.direct_media_url = detectedDirectMediaUrl;
+    }
+
+    if (isYoutubeUrl(url)) {
+      const startRaw = ytStartInput ? ytStartInput.value.trim() : '';
+      const endRaw = ytEndInput ? ytEndInput.value.trim() : '';
+      const startSec = parseTimestampSec(startRaw);
+      const endSec = parseTimestampSec(endRaw);
+      if (Number.isNaN(startSec) || Number.isNaN(endSec)) {
+        showMessage('Invalid timestamp. Use SS, MM:SS, or HH:MM:SS.', true);
+        return;
+      }
+      if (startSec !== null && endSec !== null && startSec >= endSec) {
+        showMessage('Start timestamp must be before End timestamp.', true);
+        return;
+      }
+      if (startRaw) options.start_time = startRaw;
+      if (endRaw) options.end_time = endRaw;
+    }
+
     downloadBtn.disabled = true;
     btnText.textContent = 'Starting...';
     msgEl.style.display = 'none';
 
     // Show progress box immediately
     renderProgress({ state: 'extracting', progress: 5, speed: 'Contacting engine...' });
-
-    const options = {};
-    if (detectedDirectMediaUrl) {
-      options.direct_media_url = detectedDirectMediaUrl;
-    }
 
     chrome.runtime.sendMessage(
       { 
