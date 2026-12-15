@@ -45,11 +45,17 @@
   function updateToast({ downloadId = 'default', message = '', progress = 0, speed = '', eta = '', state = 'starting', isError = false, replaceId = null }) {
     const stack = getToastStack();
     const toastKey = String(downloadId || 'default');
-    let toast = replaceId ? stack.querySelector(`.instagrab-toast[data-dl-id="${replaceId}"]`) : null;
-    if (toast) {
+    let toast = stack.querySelector(`.instagrab-toast[data-dl-id="${toastKey}"]`);
+    const pendingToast = replaceId ? stack.querySelector(`.instagrab-toast[data-dl-id="${replaceId}"]`) : null;
+    if (toast && pendingToast && pendingToast !== toast) {
+      pendingToast.remove();
+      if (toastTimers.has(String(replaceId))) {
+        clearTimeout(toastTimers.get(String(replaceId)));
+        toastTimers.delete(String(replaceId));
+      }
+    } else if (!toast && pendingToast) {
+      toast = pendingToast;
       toast.setAttribute('data-dl-id', toastKey);
-    } else {
-      toast = stack.querySelector(`.instagrab-toast[data-dl-id="${toastKey}"]`);
     }
 
     if (!toast) {
