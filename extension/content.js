@@ -2197,6 +2197,10 @@
       const card = el.closest('li.icon--item, div.icon--holder') || (el.tagName === 'A' ? el.parentElement : el);
       if (!card || card.dataset.instagrabInjected) return;
 
+      // Skip tiny variant thumbnails (e.g. left-side style strip on icon detail page)
+      const rect = card.getBoundingClientRect();
+      if (rect.width < 84 || rect.height < 84) return;
+
       const imgEl = card.querySelector('img');
       const linkEl = card.tagName === 'A' ? card : card.querySelector('a[href*="/free-icon/"], a[href*="/free-animated-icon/"], a[href]');
       if (!imgEl && !linkEl) return;
@@ -2217,8 +2221,8 @@
 
       const dlBtn = document.createElement('button');
       dlBtn.type = 'button';
-      dlBtn.className = 'instagrab-card-pill';
-      dlBtn.innerHTML = `${DOWNLOAD_ICON} <span>PNG</span>`;
+      dlBtn.className = 'instagrab-flaticon-mini-btn';
+      dlBtn.innerHTML = DOWNLOAD_ICON;
       dlBtn.title = 'Download 512px Transparent PNG';
       dlBtn.addEventListener('click', (e) => {
         e.preventDefault();
@@ -2232,8 +2236,8 @@
 
       const copyBtn = document.createElement('button');
       copyBtn.type = 'button';
-      copyBtn.className = 'instagrab-card-pill secondary';
-      copyBtn.innerHTML = `${COPY_ICON} <span>Copy</span>`;
+      copyBtn.className = 'instagrab-flaticon-mini-btn secondary';
+      copyBtn.innerHTML = COPY_ICON;
       copyBtn.title = 'Copy 512px Transparent PNG to Clipboard';
       copyBtn.addEventListener('click', (e) => {
         e.preventDefault();
@@ -2275,7 +2279,7 @@
         const copyBtn = document.createElement('button');
         copyBtn.type = 'button';
         copyBtn.className = 'instagrab-magnific-detail-btn secondary';
-        copyBtn.innerHTML = `${COPY_ICON} <span>Copy PNG to Clipboard</span>`;
+        copyBtn.innerHTML = `${COPY_ICON} <span>Copy PNG</span>`;
         copyBtn.addEventListener('click', (e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -2283,10 +2287,18 @@
         });
         bar.appendChild(copyBtn);
 
-        if (h1 && h1.parentElement) {
+        const previewBox = detailImg
+          ? (detailImg.closest('.detail__preview, .main-icon-wrapper, [class*="preview" i]') || detailImg.parentElement)
+          : null;
+
+        if (previewBox) {
+          if (window.getComputedStyle(previewBox).position === 'static') {
+            previewBox.style.position = 'relative';
+          }
+          bar.classList.add('instagrab-flaticon-floating');
+          previewBox.appendChild(bar);
+        } else if (h1 && h1.parentElement) {
           h1.parentElement.insertBefore(bar, h1.nextSibling);
-        } else if (detailImg && detailImg.parentElement) {
-          detailImg.parentElement.appendChild(bar);
         }
       }
     }
