@@ -302,6 +302,68 @@
     return null;
   }
 
+  function extractInstagramMetadata(container) {
+    let ig_author = '';
+    let ig_caption = '';
+    try {
+      const scope = (container && container.nodeType === 1) ? container : document;
+      const skipPaths = new Set(['explore', 'reels', 'reel', 'p', 'stories', 'direct', 'accounts', 'about', 'legal', 's']);
+
+      // 1. Author handle from header/profile links inside container
+      const headerLinks = scope.querySelectorAll('header a[href^="/"], a[role="link"][href^="/"]');
+      for (const a of headerLinks) {
+        const href = (a.getAttribute('href') || '').trim();
+        const m = href.match(/^\/([A-Za-z0-9_.]{1,40})\/?(?:\?|$)/);
+        if (m && !skipPaths.has(m[1].toLowerCase())) {
+          ig_author = m[1];
+          break;
+        }
+      }
+
+      if (!ig_author) {
+        const ogTitle = document.querySelector('meta[property="og:title"]')?.content || document.title || '';
+        const titleMatch = ogTitle.match(/^([^:(\n]+?)\s+on\s+Instagram/i);
+        if (titleMatch) {
+          ig_author = titleMatch[1].trim().replace(/^@/, '');
+        }
+      }
+
+      // 2. Caption from h1 or caption spans inside container
+      const h1 = scope.querySelector('h1');
+      if (h1 && h1.innerText && h1.innerText.trim().length > 1) {
+        ig_caption = h1.innerText.trim();
+      }
+      if (!ig_caption) {
+        const spans = scope.querySelectorAll('span[dir="auto"]');
+        for (const sp of spans) {
+          if (sp.closest('header') || sp.closest('button')) continue;
+          const txt = (sp.innerText || '').trim();
+          if (!txt || txt.length < 3) continue;
+          if (/^(?:Liked by|View all|See translation|Add a comment|Original audio|Follow|Following)$/i.test(txt)) continue;
+          if (ig_author && txt.toLowerCase() === ig_author.toLowerCase()) continue;
+          if (/^\d+\s*(?:w|d|h|m|s|likes?)$/i.test(txt)) continue;
+          if (txt.includes('#') || txt.split(/\s+/).length >= 2) {
+            ig_caption = txt;
+            break;
+          }
+        }
+      }
+      if (!ig_caption) {
+        const ogDesc = document.querySelector('meta[property="og:description"]')?.content || '';
+        const descMatch = ogDesc.match(/on Instagram:\s*["“]([\s\S]+)["”]\s*$/);
+        if (descMatch) {
+          ig_caption = descMatch[1].trim();
+        }
+      }
+    } catch (e) {
+      console.warn('[InstaGrab] extractInstagramMetadata error:', e);
+    }
+    return {
+      ig_caption: ig_caption.slice(0, 500),
+      ig_author: ig_author.slice(0, 80)
+    };
+  }
+
   // Detect currently active/playing media on the webpage
   function detectActiveMediaOnPage() {
     const host = window.location.hostname.toLowerCase();
@@ -337,8 +399,9 @@
       const targetUrl = getInstagramPostUrl();
       const activeContainer = document.querySelector('div[role="dialog"]') || document.querySelector('article') || document.querySelector('section');
       const directMediaUrl = findInstagramMediaUrl(activeContainer);
+      const igMeta = extractInstagramMetadata(activeContainer);
 
-      return { url: targetUrl, platform: 'instagram', direct_media_url: directMediaUrl };
+      return { url: targetUrl, platform: 'instagram', direct_media_url: directMediaUrl, ...igMeta };
     }
 
     // 4. Envato Elements & AudioJungle
@@ -1368,7 +1431,10 @@
           const container = bar.closest('article') || bar.closest('section') || bar.parentElement;
           const targetUrl = getInstagramPostUrl(container, btn);
           const directMediaUrl = findInstagramMediaUrl(container);
-          downloadMedia(targetUrl, btn, 'Download', directMediaUrl ? { direct_media_url: directMediaUrl } : {});
+          const igMeta = extractInstagramMetadata(container);
+          const opts = { ...igMeta };
+          if (directMediaUrl) opts.direct_media_url = directMediaUrl;
+          downloadMedia(targetUrl, btn, 'Download', opts);
         });
 
         const bookmarkContainer = bookmarkSvg.closest('div[role="button"]') || bookmarkSvg.parentElement;
@@ -1400,7 +1466,10 @@
             const reelContainer = stack.closest('div[role="dialog"]') || stack.closest('article') || stack.closest('section') || stack.parentElement?.parentElement || document;
             const targetUrl = getInstagramPostUrl(reelContainer, btn);
             const directMediaUrl = findInstagramMediaUrl(reelContainer);
-            downloadMedia(targetUrl, btn, 'Download', directMediaUrl ? { direct_media_url: directMediaUrl } : {});
+            const igMeta = extractInstagramMetadata(reelContainer);
+            const opts = { ...igMeta };
+            if (directMediaUrl) opts.direct_media_url = directMediaUrl;
+            downloadMedia(targetUrl, btn, 'Download', opts);
           });
 
           const bookmarkBtn = bookmark.closest('div[role="button"]') || bookmark.parentElement;
@@ -1432,7 +1501,10 @@
           e.stopPropagation();
           const storyContainer = document.querySelector('section[role="region"]') || document.querySelector('div[role="dialog"]') || document;
           const directMediaUrl = findInstagramMediaUrl(storyContainer);
-          downloadMedia(window.location.href, btn, 'Download', directMediaUrl ? { direct_media_url: directMediaUrl } : {});
+          const igMeta = extractInstagramMetadata(storyContainer);
+          const opts = { ...igMeta };
+          if (directMediaUrl) opts.direct_media_url = directMediaUrl;
+          downloadMedia(window.location.href, btn, 'Download', opts);
         });
 
         if (closeBtn && closeBtn.parentNode) {

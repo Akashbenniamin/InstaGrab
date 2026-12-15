@@ -426,6 +426,12 @@ async function startDownload(url, formatType, quality, tabId = null, options = {
     if (options.direct_media_url) {
       downloadPayload.direct_media_url = options.direct_media_url;
     }
+    if (options.ig_caption) {
+      downloadPayload.ig_caption = options.ig_caption;
+    }
+    if (options.ig_author) {
+      downloadPayload.ig_author = options.ig_author;
+    }
     if (options.start_time !== undefined && options.start_time !== null && String(options.start_time).trim() !== '') {
       downloadPayload.start_time = String(options.start_time).trim();
     }

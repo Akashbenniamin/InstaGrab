@@ -224,11 +224,88 @@ class Downloader:
             return f"{h}h{m:02d}m{s:02d}s"
         return f"{m:02d}m{s:02d}s"
 
-    def start_download(self, url: str, download_id: str, format_type: str = 'video', quality: str = 'best', item_index: int = None, as_zip: bool = True, direct_media_url: str = None, start_time=None, end_time=None, browser_handoff: bool = False) -> None:
+    @staticmethod
+    def _build_instagram_filename(caption: str = '', uploader: str = '', quality_tag: str = '', fallback_name: str = 'Instagram Video') -> str:
+        """Builds a descriptive Instagram filename: '<first words of caption> - @account #tags [quality]'."""
+        raw_uploader = (uploader or '').strip().lstrip('@')
+        if raw_uploader.lower() in ('', 'instagram creator', 'instagram', 'unknown', 'none'):
+            account_tag = ''
+        else:
+            clean_uploader = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '', raw_uploader)
+            clean_uploader = re.sub(r'\s+', '_', clean_uploader).strip('.')
+            account_tag = f"@{clean_uploader}" if clean_uploader else ''
+
+        raw_cap = (caption or '').strip()
+        if re.match(r'^Video by\s+\S+', raw_cap, re.IGNORECASE) or raw_cap.lower() in ('instagram post', 'instagram video'):
+            raw_cap = ''
+
+        # Extract up to 4 unique hashtags preserving order
+        seen_tags = set()
+        top_hashtags = []
+        for tag in re.findall(r'#[A-Za-z0-9_]+', raw_cap):
+            low = tag.lower()
+            if low not in seen_tags:
+                seen_tags.add(low)
+                top_hashtags.append(tag)
+            if len(top_hashtags) >= 4:
+                break
+
+        # Extract first ~6 non-hashtag, non-URL words
+        cleaned_text = re.sub(r'https?://\S+', ' ', raw_cap)
+        cleaned_text = re.sub(r'#[A-Za-z0-9_]+', ' ', cleaned_text)
+        cleaned_text = re.sub(r'[<>:"/\\|?*\x00-\x1f]', ' ', cleaned_text)
+        cleaned_text = re.sub(r'\s+', ' ', cleaned_text).strip()
+
+        words = []
+        for tok in cleaned_text.split(' '):
+            tok_stripped = tok.strip('.,!?;:()[]{}"\'-–—•·…')
+            if tok_stripped and any(ch.isalnum() for ch in tok_stripped):
+                words.append(tok_stripped if tok.startswith('@') is False else tok.strip('.,!?;:()[]{}"\'-–—•·…'))
+            if len(words) >= 6:
+                break
+
+        caption_snippet = ' '.join(words).strip()
+        if len(caption_snippet) > 65:
+            caption_snippet = caption_snippet[:65].rsplit(' ', 1)[0].strip() or caption_snippet[:65].strip()
+
+        if caption_snippet and account_tag:
+            core = f"{caption_snippet} - {account_tag}"
+        elif caption_snippet:
+            core = caption_snippet
+        elif account_tag:
+            core = account_tag
+        else:
+            core = fallback_name or 'Instagram Video'
+
+        tags_str = ' '.join(top_hashtags)
+        base = f"{core} {tags_str}".strip() if tags_str else core
+        base = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '', base)
+        base = re.sub(r'\s+', ' ', base).strip(' .')
+        if not base:
+            base = fallback_name or 'Instagram Video'
+
+        if len(base) > 130:
+            cut = base[:130].rsplit(' ', 1)[0].strip(' .-')
+            base = cut if len(cut) >= 40 else base[:130].strip(' .-')
+
+        q_tag = (quality_tag or '').strip()
+        return f"{base} {q_tag}".strip() if q_tag else base
+
+    @staticmethod
+    def _instagram_quality_tag(info: dict = None, format_type: str = 'video', quality: str = 'best') -> str:
+        if format_type == 'audio':
+            return '[Audio]'
+        if quality and quality != 'best':
+            return f'[{quality}]'
+        if info and info.get('height'):
+            return f"[{info.get('height')}p]"
+        return ''
+
+    def start_download(self, url: str, download_id: str, format_type: str = 'video', quality: str = 'best', item_index: int = None, as_zip: bool = True, direct_media_url: str = None, start_time=None, end_time=None, browser_handoff: bool = False, ig_caption: str = None, ig_author: str = None) -> None:
         self.progress_store.create(download_id)
         thread = threading.Thread(
             target=self._download_thread,
-            args=(url, download_id, format_type, quality, item_index, as_zip, direct_media_url, start_time, end_time, browser_handoff),
+            args=(url, download_id, format_type, quality, item_index, as_zip, direct_media_url, start_time, end_time, browser_handoff, ig_caption, ig_author),
             daemon=True
         )
         thread.start()
@@ -614,7 +691,7 @@ class Downloader:
             shutil.move(trimmed_path, input_path)
         return input_path
 
-    def _download_thread(self, url: str, download_id: str, format_type: str = 'video', quality: str = 'best', item_index: int = None, as_zip: bool = True, direct_media_url: str = None, start_time=None, end_time=None, browser_handoff: bool = False):
+    def _download_thread(self, url: str, download_id: str, format_type: str = 'video', quality: str = 'best', item_index: int = None, as_zip: bool = True, direct_media_url: str = None, start_time=None, end_time=None, browser_handoff: bool = False, ig_caption: str = None, ig_author: str = None):
         is_valid, err_msg, platform = validate_media_url(url)
         if not is_valid:
             self.progress_store.update(download_id, state='error', error=err_msg, errorType='unknown')
@@ -648,7 +725,7 @@ class Downloader:
 
             if direct_media_url:
                 try:
-                    if self._download_direct_media(url, direct_media_url, download_id, base_path, format_type=format_type, platform=platform):
+                    if self._download_direct_media(url, direct_media_url, download_id, base_path, format_type=format_type, platform=platform, ig_caption=ig_caption, ig_author=ig_author):
                         return
                 except Exception as direct_err:
                     logging.warning(f"Direct media stream download failed ({direct_err}), falling back to standard extraction.")
@@ -1015,7 +1092,12 @@ class Downloader:
                     import zipfile
                     self.progress_store.update(download_id, state='processing', progress=95.0, speed='Packaging ZIP archive...')
                     raw_title = info.get('title') or 'album'
-                    safe_title = re.sub(r'[<>:"/\\|?*]', '_', raw_title)[:60].strip() or 'album'
+                    if platform == 'instagram':
+                        ig_cap = info.get('description') or ig_caption or raw_title
+                        ig_up = info.get('uploader_id') or info.get('uploader') or info.get('channel') or ig_author or ''
+                        safe_title = self._build_instagram_filename(ig_cap, ig_up, fallback_name='Instagram Album')
+                    else:
+                        safe_title = re.sub(r'[<>:"/\\|?*]', '_', raw_title)[:60].strip() or 'album'
                     zip_filename = f"{safe_title}.zip"
                     target_zip_path = os.path.join(base_path, zip_filename)
                     zc = 1
@@ -1080,6 +1162,17 @@ class Downloader:
 
                     # Safely resolve target filename in base_path to avoid WinError 32 (file lock by After Effects, Premiere, Media Player)
                     desired_filename = os.path.basename(filepath)
+                    if platform == 'instagram':
+                        _, file_ext = os.path.splitext(desired_filename)
+                        ig_cap = (info.get('description') if isinstance(info, dict) else '') or ig_caption or (info.get('title') if isinstance(info, dict) else '') or ''
+                        ig_up = (info.get('uploader_id') or info.get('uploader') or info.get('channel') if isinstance(info, dict) else '') or ig_author or ''
+                        q_tag = self._instagram_quality_tag(info if isinstance(info, dict) else None, format_type, quality)
+                        desired_filename = self._build_instagram_filename(
+                            ig_cap,
+                            ig_up,
+                            quality_tag=q_tag,
+                            fallback_name=os.path.splitext(desired_filename)[0]
+                        ) + file_ext
                     target_path = os.path.join(base_path, desired_filename)
                     target_filename = desired_filename
 
@@ -1182,7 +1275,7 @@ class Downloader:
                     self.progress_store.update(download_id, state='downloading', progress=10.0, speed='Resolving media via direct stream...')
                     fallback_res = self._resolve_instagram_fallback(url)
                     if fallback_res.get('success'):
-                        if self._download_fallback_items(url, fallback_res, download_id, base_path, format_type=format_type, quality=quality, item_index=item_index, as_zip=as_zip):
+                        if self._download_fallback_items(url, fallback_res, download_id, base_path, format_type=format_type, quality=quality, item_index=item_index, as_zip=as_zip, ig_caption=ig_caption, ig_author=ig_author):
                             return
                 except Exception as fb_dl_err:
                     logging.warning(f"Instagram fallback download failed: {fb_dl_err}")
@@ -1211,6 +1304,16 @@ class Downloader:
                                 if format_type != 'audio' and filepath.lower().endswith('.mp4'):
                                     filepath = self._ensure_h264_compatible(filepath, ffmpeg_dir, platform=platform, download_id=download_id)
                                 desired_filename = os.path.basename(filepath)
+                                _, file_ext = os.path.splitext(desired_filename)
+                                ig_cap = (info.get('description') if isinstance(info, dict) else '') or ig_caption or (info.get('title') if isinstance(info, dict) else '') or ''
+                                ig_up = (info.get('uploader_id') or info.get('uploader') or info.get('channel') if isinstance(info, dict) else '') or ig_author or ''
+                                q_tag = self._instagram_quality_tag(info if isinstance(info, dict) else None, format_type, quality)
+                                desired_filename = self._build_instagram_filename(
+                                    ig_cap,
+                                    ig_up,
+                                    quality_tag=q_tag,
+                                    fallback_name=os.path.splitext(desired_filename)[0]
+                                ) + file_ext
                                 target_path = os.path.join(base_path, desired_filename)
                                 target_filename = desired_filename
                                 if os.path.exists(target_path):
@@ -1428,7 +1531,7 @@ class Downloader:
 
         return {'success': False, 'error': 'Could not resolve Instagram media stream.'}
 
-    def _download_fallback_items(self, url: str, fallback_res: dict, download_id: str, base_path: str, format_type: str = 'video', quality: str = 'best', item_index: int = None, as_zip: bool = True) -> bool:
+    def _download_fallback_items(self, url: str, fallback_res: dict, download_id: str, base_path: str, format_type: str = 'video', quality: str = 'best', item_index: int = None, as_zip: bool = True, ig_caption: str = None, ig_author: str = None) -> bool:
         """Downloads Instagram media resolved via fallback streams (bypasses anonymous rate limits)."""
         import urllib.request
         import shutil
@@ -1438,15 +1541,19 @@ class Downloader:
         if not slides:
             return False
 
+        fb_info = fallback_res.get('info') or {}
+        eff_caption = ig_caption or fb_info.get('title') or ''
+        eff_author = ig_author or fb_info.get('uploader') or ''
+
         # If a specific carousel item index was requested:
         if item_index is not None and len(slides) > 0:
             target_idx = max(0, min(item_index - 1, len(slides) - 1))
             target_slide = slides[target_idx]
-            return self._download_direct_media(url, target_slide['url'], download_id, base_path, format_type=format_type, platform='instagram')
+            return self._download_direct_media(url, target_slide['url'], download_id, base_path, format_type=format_type, platform='instagram', ig_caption=eff_caption, ig_author=eff_author)
 
         # If single item (not carousel)
         if len(slides) == 1:
-            return self._download_direct_media(url, slides[0]['url'], download_id, base_path, format_type=format_type, platform='instagram')
+            return self._download_direct_media(url, slides[0]['url'], download_id, base_path, format_type=format_type, platform='instagram', ig_caption=eff_caption, ig_author=eff_author)
 
         # Multiple items (carousel)
         job_temp_dir = os.path.join(base_path, '.tmp', download_id)
@@ -1454,6 +1561,7 @@ class Downloader:
 
         sc_match = re.search(r'/(?:p|reel|reels|tv|share/reel|share/p)/([A-Za-z0-9_-]+)', url)
         shortcode = sc_match.group(1) if sc_match else download_id[:8]
+        carousel_base = self._build_instagram_filename(eff_caption, eff_author, fallback_name=f"instagram_{shortcode}") if (eff_caption or eff_author) else f"instagram_{shortcode}"
 
         downloaded_files = []
         total_items = len(slides)
@@ -1469,7 +1577,7 @@ class Downloader:
             item_url = item['url']
             is_vid = item.get('media_type') == 'video'
             ext = '.mp4' if is_vid else '.jpg'
-            item_filename = f"instagram_{shortcode}_{idx+1}{ext}"
+            item_filename = f"{carousel_base}_{idx+1}{ext}"
             item_temp_path = os.path.join(job_temp_dir, item_filename)
 
             headers = {
@@ -1483,7 +1591,7 @@ class Downloader:
             downloaded_files.append((item_temp_path, item_filename))
 
         if as_zip and len(downloaded_files) > 1:
-            zip_filename = f"instagram_{shortcode}_carousel.zip"
+            zip_filename = f"{carousel_base}_carousel.zip"
             target_zip = os.path.join(base_path, zip_filename)
 
             c = 1
@@ -1529,7 +1637,7 @@ class Downloader:
             )
             return True
 
-    def _download_direct_media(self, url: str, direct_media_url: str, download_id: str, base_path: str, format_type: str = 'video', platform: str = 'instagram') -> bool:
+    def _download_direct_media(self, url: str, direct_media_url: str, download_id: str, base_path: str, format_type: str = 'video', platform: str = 'instagram', ig_caption: str = None, ig_author: str = None) -> bool:
         """Directly streams media from a browser-captured CDN URL, bypassing anonymous rate-limits."""
         import urllib.request
         import urllib.parse
@@ -1606,6 +1714,7 @@ class Downloader:
 
         final_filepath = temp_file
         ffmpeg_dir = get_ffmpeg_dir() or ensure_ffmpeg()
+        video_height = 0
 
         # If format is video, verify that the downloaded MP4 actually contains a valid video track
         if format_type == 'video':
@@ -1635,6 +1744,7 @@ class Downloader:
                 probe_data = json.loads(probe_res.decode('utf-8'))
                 streams = probe_data.get('streams', [])
                 has_video = any(s.get('codec_type') == 'video' and (s.get('width') or 0) > 0 for s in streams)
+                video_height = max(((s.get('height') or 0) for s in streams if s.get('codec_type') == 'video'), default=0)
                 file_sz = os.path.getsize(temp_file)
                 if not has_video or file_sz < 10 * 1024:
                     logging.warning(f"Direct media download for {url} has no video track or is too small (has_video={has_video}, size={file_sz}B). Discarding partial file and falling back to standard engine.")
@@ -1691,7 +1801,11 @@ class Downloader:
             self.progress_store.update(download_id, state='processing', progress=92.0, speed='Optimizing MP4 compatibility...', filename=f"{base_filename}.mp4")
             final_filepath = self._ensure_h264_compatible(final_filepath, ffmpeg_dir, platform=platform, download_id=download_id)
 
-        target_filename = os.path.basename(final_filepath)
+        if platform == 'instagram' and (ig_caption or ig_author):
+            q_tag = '[Audio]' if format_type == 'audio' else (f'[{video_height}p]' if video_height > 0 else '')
+            target_filename = self._build_instagram_filename(ig_caption or '', ig_author or '', quality_tag=q_tag, fallback_name=base_filename) + ext
+        else:
+            target_filename = os.path.basename(final_filepath)
         target_path = os.path.join(base_path, target_filename)
         if os.path.exists(target_path):
             try:
