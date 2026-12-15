@@ -3416,36 +3416,68 @@ class Downloader:
                     ydl_opts['js_runtimes'] = {'node': {'path': node_path}}
 
                 def _pick_best_yt_match(entries):
+                    clean_title = re.sub(r'[\(\[].*?[\)\]]', ' ', t_title).lower()
+                    title_words = [w for w in re.findall(r'[a-z0-9\u0080-\uffff]+', clean_title) if len(w) >= 2]
+                    if not title_words:
+                        title_words = [w for w in re.findall(r'[a-z0-9\u0080-\uffff]+', t_title.lower()) if len(w) >= 1]
+                    primary_artist = t_artist.split(',')[0].strip().lower() if t_artist else ''
+                    artist_words = [w for w in re.findall(r'[a-z0-9\u0080-\uffff]+', primary_artist) if len(w) >= 2]
+
                     valid = []
                     for idx_e, ent in enumerate(entries or []):
                         if not ent:
                             continue
                         e_url = ent.get('webpage_url') or ent.get('url')
-                        if not e_url:
-                            continue
-                        if '/shorts/' in e_url:
+                        if not e_url or '/shorts/' in e_url:
                             continue
                         e_dur = float(ent.get('duration') or 0)
                         e_title = (ent.get('title') or '').lower()
-                        # Skip short teasers/snippets if Spotify track is a full song
-                        if expected_dur >= 60 and e_dur > 0 and e_dur < max(45, expected_dur * 0.55):
-                            continue
-                        # Score by duration closeness + slight preference for earlier search rank & official audio
-                        dur_diff = abs(e_dur - expected_dur) if (expected_dur > 0 and e_dur > 0) else 30.0
-                        penalty = idx_e * 8.0
-                        if any(bad in e_title for bad in ['teaser', 'trailer', 'preview', 'snippet', '1 hour', 'loop']):
-                            penalty += 120.0
-                        if 'official audio' in e_title or 'topic' in (ent.get('uploader') or '').lower():
-                            penalty -= 10.0
-                        valid.append((dur_diff + penalty, e_url))
-                    valid.sort(key=lambda x: x[0])
-                    return valid[0][1] if valid else None
+                        e_uploader = (ent.get('uploader') or '').lower()
 
+                        # Skip short teasers/snippets or long full-album/livestream videos when track duration is known
+                        if expected_dur >= 60 and e_dur > 0:
+                            if e_dur < max(45, expected_dur * 0.55):
+                                continue
+                            if e_dur > max(expected_dur * 2.2, expected_dur + 180):
+                                continue
+
+                        # Compute title word overlap
+                        e_title_tokens = set(re.findall(r'[a-z0-9\u0080-\uffff]+', e_title))
+                        matched_title_words = sum(1 for w in title_words if w in e_title_tokens or w in e_title)
+                        title_ratio = (matched_title_words / len(title_words)) if title_words else 0.0
+
+                        # Compute artist match
+                        combined_meta = f"{e_title} {e_uploader}"
+                        artist_matched = bool(primary_artist and (primary_artist in combined_meta or (artist_words and all(w in combined_meta for w in artist_words))))
+
+                        # Skip completely unrelated songs if title has zero overlap
+                        if title_words and title_ratio == 0.0:
+                            continue
+
+                        # Lower score is better
+                        score = (1.0 - title_ratio) * 500.0
+                        if not artist_matched:
+                            score += 60.0
+                        if expected_dur > 0 and e_dur > 0:
+                            score += abs(e_dur - expected_dur) * 0.5
+                        score += idx_e * 5.0
+                        if any(bad in e_title for bad in ['teaser', 'trailer', 'preview', 'snippet', '1 hour', 'loop', 'cover', 'karaoke', 'instrumental']):
+                            if not any(bad in clean_title for bad in ['cover', 'karaoke', 'instrumental']):
+                                score += 90.0
+                        if 'official audio' in e_title or 'topic' in e_uploader:
+                            score -= 12.0
+                        valid.append((score, title_ratio, e_url, e_title))
+
+                    valid.sort(key=lambda x: x[0])
+                    return valid[0][2] if valid else None
+
+                primary_artist_q = t_artist.split(',')[0].strip() if t_artist else ''
                 track_ok = False
-                search_queries = [
-                    f"ytsearch5:{t_artist} - {t_title} official audio",
-                    f"ytsearch5:{t_artist} {t_title}",
-                ]
+                search_queries = []
+                if primary_artist_q:
+                    search_queries.append(f"ytsearch5:{primary_artist_q} {t_title}")
+                    search_queries.append(f"ytsearch5:{t_title} {primary_artist_q}")
+                search_queries.append(f"ytsearch5:{t_title}")
                 for sq in search_queries:
                     try:
                         search_opts = {
