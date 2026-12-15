@@ -6,15 +6,56 @@
   const CHECK_ICON = `<svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
   const PASTE_ICON = `<svg viewBox="0 0 24 24"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><rect x="8" y="2" width="8" height="4" rx="1" ry="1"></rect><path d="M9 12h6"></path><path d="M9 16h6"></path></svg>`;
 
-  let activeToastTimeout = null;
+  const toastTimers = new Map();
+  const activeButtonsByDownloadId = new Map();
 
-  // Rich Live Toast Notification with Animated Progress Bar
-  function updateToast({ message = '', progress = 0, speed = '', eta = '', state = 'starting', isError = false }) {
-    let toast = document.getElementById('instagrab-toast');
+  function getToastStack() {
+    let stack = document.getElementById('instagrab-toast-stack');
+    if (!stack) {
+      stack = document.createElement('div');
+      stack.id = 'instagrab-toast-stack';
+      stack.className = 'instagrab-toast-stack';
+      document.body.appendChild(stack);
+    }
+    return stack;
+  }
+
+  function removeToast(toastKey, delayMs = 0) {
+    if (toastTimers.has(toastKey)) {
+      clearTimeout(toastTimers.get(toastKey));
+      toastTimers.delete(toastKey);
+    }
+    const execRemove = () => {
+      const stack = document.getElementById('instagrab-toast-stack');
+      if (!stack) return;
+      const el = stack.querySelector(`.instagrab-toast[data-dl-id="${toastKey}"]`);
+      if (el) {
+        el.classList.remove('show');
+        setTimeout(() => el.remove(), 240);
+      }
+    };
+    if (delayMs > 0) {
+      toastTimers.set(toastKey, setTimeout(execRemove, delayMs));
+    } else {
+      execRemove();
+    }
+  }
+
+  // Rich Live Stacked Toast Notification with Per-Download Progress Bar & Cancel
+  function updateToast({ downloadId = 'default', message = '', progress = 0, speed = '', eta = '', state = 'starting', isError = false, replaceId = null }) {
+    const stack = getToastStack();
+    const toastKey = String(downloadId || 'default');
+    let toast = replaceId ? stack.querySelector(`.instagrab-toast[data-dl-id="${replaceId}"]`) : null;
+    if (toast) {
+      toast.setAttribute('data-dl-id', toastKey);
+    } else {
+      toast = stack.querySelector(`.instagrab-toast[data-dl-id="${toastKey}"]`);
+    }
+
     if (!toast) {
       toast = document.createElement('div');
-      toast.id = 'instagrab-toast';
       toast.className = 'instagrab-toast';
+      toast.setAttribute('data-dl-id', toastKey);
       toast.innerHTML = `
         <div class="instagrab-toast-header">
           <div class="instagrab-toast-title-row">
@@ -35,7 +76,7 @@
           <div class="instagrab-toast-bar-fill"></div>
         </div>
       `;
-      document.body.appendChild(toast);
+      stack.appendChild(toast);
     }
 
     const iconEl = toast.querySelector('.instagrab-toast-icon');
@@ -49,12 +90,18 @@
       cancelBtn.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
+        const curId = toast.getAttribute('data-dl-id');
         cancelBtn.disabled = true;
         if (msgEl) msgEl.textContent = 'Cancelling download...';
         if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.sendMessage) {
-          chrome.runtime.sendMessage({ action: 'cancelDownload' });
+          chrome.runtime.sendMessage({ action: 'cancelDownload', downloadId: curId === 'default' || curId.startsWith('pending_') ? null : curId });
         }
       });
+    }
+
+    if (toastTimers.has(toastKey)) {
+      clearTimeout(toastTimers.get(toastKey));
+      toastTimers.delete(toastKey);
     }
 
     if (cancelBtn) {
@@ -77,9 +124,8 @@
         fillEl.className = 'instagrab-toast-bar-fill error';
         fillEl.style.setProperty('width', '100%', 'important');
       }
-      toast.classList.add('show');
-      clearTimeout(activeToastTimeout);
-      activeToastTimeout = setTimeout(() => toast.classList.remove('show'), 5000);
+      requestAnimationFrame(() => toast.classList.add('show'));
+      removeToast(toastKey, 4800);
       return;
     }
 
@@ -94,9 +140,8 @@
         fillEl.className = 'instagrab-toast-bar-fill complete';
         fillEl.style.setProperty('width', '100%', 'important');
       }
-      toast.classList.add('show');
-      clearTimeout(activeToastTimeout);
-      activeToastTimeout = setTimeout(() => toast.classList.remove('show'), 4200);
+      requestAnimationFrame(() => toast.classList.add('show'));
+      removeToast(toastKey, 4000);
       return;
     }
 
@@ -106,15 +151,7 @@
       iconEl.className = 'instagrab-toast-icon';
       iconEl.innerHTML = `<svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>`;
     }
-    if (badgeEl) {
-      if (state === 'processing') {
-        badgeEl.textContent = `${pct}%`;
-      } else if (state === 'extracting' || state === 'starting') {
-        badgeEl.textContent = `${pct}%`;
-      } else {
-        badgeEl.textContent = `${pct}%`;
-      }
-    }
+    if (badgeEl) badgeEl.textContent = `${pct}%`;
     if (msgEl) {
       if (state === 'processing') {
         msgEl.textContent = speed || message || `Processing media files... ${pct}%`;
@@ -131,8 +168,7 @@
       fillEl.style.setProperty('width', `${pct}%`, 'important');
     }
 
-    toast.classList.add('show');
-    clearTimeout(activeToastTimeout);
+    requestAnimationFrame(() => toast.classList.add('show'));
   }
 
   // Resolve the canonical, exact Instagram Post or Reel URL
@@ -451,7 +487,9 @@
         return true;
       }
       if (msg && msg.action === 'downloadProgress') {
+        const dlId = msg.downloadId || 'default';
         updateToast({
+          downloadId: dlId,
           state: msg.state,
           progress: msg.progress,
           speed: msg.speed,
@@ -460,24 +498,28 @@
           isError: msg.state === 'error'
         });
 
-        if (currentActiveButton) {
+        const btnEntry = activeButtonsByDownloadId.get(dlId);
+        const btnRef = btnEntry ? btnEntry.button : currentActiveButton;
+        const origHtml = btnEntry ? btnEntry.origHtml : currentActiveButtonOriginal;
+
+        if (btnRef) {
           if (msg.state === 'complete') {
-            currentActiveButton.classList.remove('instagrab-loading');
-            currentActiveButton.classList.add('instagrab-success');
-            currentActiveButton.innerHTML = currentActiveButtonOriginal.includes('<span')
+            btnRef.classList.remove('instagrab-loading');
+            btnRef.classList.add('instagrab-success');
+            btnRef.innerHTML = origHtml.includes('<span')
               ? `${CHECK_ICON} <span>Downloaded ✓</span>`
               : `${CHECK_ICON}`;
-            const btnRef = currentActiveButton;
-            const orig = currentActiveButtonOriginal;
             setTimeout(() => {
               btnRef.classList.remove('instagrab-success');
-              btnRef.innerHTML = orig;
+              btnRef.innerHTML = origHtml;
             }, 3500);
-            currentActiveButton = null;
+            activeButtonsByDownloadId.delete(dlId);
+            if (currentActiveButton === btnRef) currentActiveButton = null;
           } else if (msg.state === 'error') {
-            currentActiveButton.classList.remove('instagrab-loading');
-            currentActiveButton.innerHTML = currentActiveButtonOriginal;
-            currentActiveButton = null;
+            btnRef.classList.remove('instagrab-loading');
+            btnRef.innerHTML = origHtml;
+            activeButtonsByDownloadId.delete(dlId);
+            if (currentActiveButton === btnRef) currentActiveButton = null;
           }
         }
       }
@@ -908,7 +950,9 @@
       const effectiveQuality = extraOptions.quality || prefs.quality;
       const formatLabel = label !== 'Download' ? label : (effectiveFormat === 'audio' ? 'Audio (MP3)' : (effectiveQuality === 'best' ? 'Full HD' : effectiveQuality));
 
+      const pendingToastId = `pending_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       updateToast({
+        downloadId: pendingToastId,
         message: `Starting ${formatLabel} download...`,
         progress: 5,
         state: 'starting'
@@ -927,6 +971,7 @@
             if (chrome.runtime.lastError || !response) {
               resetBtn();
               updateToast({
+                downloadId: pendingToastId,
                 message: '⚠️ Desktop Engine is offline. Please launch InstaGrab on your PC!',
                 isError: true
               });
@@ -934,7 +979,15 @@
             }
 
             if (response.success) {
+              if (button && response.downloadId) {
+                activeButtonsByDownloadId.set(response.downloadId, {
+                  button,
+                  origHtml: currentActiveButtonOriginal
+                });
+              }
               updateToast({
+                downloadId: response.downloadId || pendingToastId,
+                replaceId: pendingToastId,
                 message: `Downloading ${formatLabel}...`,
                 progress: 10,
                 state: 'starting'
@@ -942,12 +995,14 @@
             } else if (response.offline) {
               resetBtn();
               updateToast({
+                downloadId: pendingToastId,
                 message: '⚠️ Desktop Engine is offline. Please launch InstaGrab on your PC!',
                 isError: true
               });
             } else {
               resetBtn();
               updateToast({
+                downloadId: pendingToastId,
                 message: '❌ ' + (response.error || 'Download failed'),
                 isError: true
               });
@@ -957,6 +1012,7 @@
       } else {
         resetBtn();
         updateToast({
+          downloadId: pendingToastId,
           message: '⚠️ Extension context error. Please reload the page.',
           isError: true
         });

@@ -1,9 +1,26 @@
 // InstaGrab - Background Service Worker (Manifest V3)
 const HELPER_BASE = 'http://127.0.0.1:18765';
 let cachedToken = null;
-let currentDownload = null; // { downloadId, tabId, state, progress, speed, eta, filename, error }
-let activeChromeDownloadId = null; // Tracks active browser download for cancellation
+const activeDownloads = new Map(); // downloadId -> { downloadId, tabId, url, formatType, quality, state, progress, speed, eta, filename, error, createdAt }
+const activeChromeDownloadIds = new Map(); // downloadId -> chromeDownloadId
 const cancelledDownloadIds = new Set(); // Prevents in-flight status polls from overwriting cancellation
+
+function upsertDownload(downloadId, patch) {
+  const prev = activeDownloads.get(downloadId) || { downloadId, createdAt: Date.now() };
+  const next = { ...prev, ...patch };
+  activeDownloads.set(downloadId, next);
+  return next;
+}
+
+function scheduleDownloadCleanup(downloadId, delayMs = 15000) {
+  setTimeout(() => {
+    const entry = activeDownloads.get(downloadId);
+    if (entry && (entry.state === 'complete' || entry.state === 'error')) {
+      activeDownloads.delete(downloadId);
+    }
+    cancelledDownloadIds.delete(downloadId);
+  }, delayMs);
+}
 
 // Auto-pair with Desktop Engine
 async function getAuthToken() {
@@ -48,7 +65,7 @@ function sanitizeFilename(name) {
 }
 
 // Helper: Trigger native browser download with full error reporting and state verification
-function triggerBrowserDownload(fileUrl, filename) {
+function triggerBrowserDownload(fileUrl, filename, trackingDownloadId = null) {
   return new Promise((resolve) => {
     if (!chrome.downloads || !chrome.downloads.download) {
       const err = 'Browser download permission blocked or missing. Please grant Downloads permission for InstaGrab in chrome://extensions.';
@@ -78,7 +95,7 @@ function triggerBrowserDownload(fileUrl, filename) {
             return;
           }
 
-          activeChromeDownloadId = downloadId;
+          if (trackingDownloadId) activeChromeDownloadIds.set(trackingDownloadId, downloadId);
           console.log('[InstaGrab] Browser download started, id:', downloadId);
 
           let timer = null;
@@ -87,12 +104,12 @@ function triggerBrowserDownload(fileUrl, filename) {
               if (delta.state && delta.state.current === 'complete') {
                 chrome.downloads.onChanged.removeListener(onChangedListener);
                 if (timer) clearTimeout(timer);
-                activeChromeDownloadId = null;
+                if (trackingDownloadId) activeChromeDownloadIds.delete(trackingDownloadId);
                 resolve({ success: true, downloadId });
               } else if (delta.state && delta.state.current === 'interrupted') {
                 chrome.downloads.onChanged.removeListener(onChangedListener);
                 if (timer) clearTimeout(timer);
-                activeChromeDownloadId = null;
+                if (trackingDownloadId) activeChromeDownloadIds.delete(trackingDownloadId);
                 const reason = delta.error ? delta.error.current : 'Download interrupted';
                 resolve({ error: `Browser download interrupted (${reason})` });
               }
@@ -104,7 +121,7 @@ function triggerBrowserDownload(fileUrl, filename) {
           // 45s safety timeout: verify state before assuming success
           timer = setTimeout(() => {
             chrome.downloads.onChanged.removeListener(onChangedListener);
-            activeChromeDownloadId = null;
+            if (trackingDownloadId) activeChromeDownloadIds.delete(trackingDownloadId);
             chrome.downloads.search({ id: downloadId }, (items) => {
               if (items && items[0]) {
                 if (items[0].state === 'interrupted') {
@@ -239,8 +256,7 @@ async function pollDownloadStatus(downloadId, token, tabId) {
         const status = await sResp.json();
         if (cancelledDownloadIds.has(downloadId)) return;
         
-        currentDownload = {
-          downloadId,
+        const itemState = upsertDownload(downloadId, {
           tabId,
           state: status.state,
           progress: status.progress || 0,
@@ -248,24 +264,21 @@ async function pollDownloadStatus(downloadId, token, tabId) {
           eta: status.eta || '',
           filename: status.filename || '',
           error: status.error || ''
-        };
+        });
 
-        broadcastProgress(currentDownload, tabId);
+        broadcastProgress(itemState, tabId);
 
         if (status.state === 'complete') {
           completedFilename = status.filename;
           completedFiles = status.files;
           break;
         } else if (status.state === 'error') {
-          currentDownload = {
-            downloadId,
+          const errState = upsertDownload(downloadId, {
             state: 'error',
             error: status.error || 'Download failed during processing'
-          };
-          broadcastProgress(currentDownload, tabId);
-          setTimeout(() => {
-            if (currentDownload && currentDownload.downloadId === downloadId) currentDownload = null;
-          }, 8000);
+          });
+          broadcastProgress(errState, tabId);
+          scheduleDownloadCleanup(downloadId, 12000);
           return;
         }
       }
@@ -281,7 +294,7 @@ async function pollDownloadStatus(downloadId, token, tabId) {
     for (let i = 0; i < completedFiles.length; i++) {
       const f = completedFiles[i];
       const streamUrl = `${HELPER_BASE}/api/file/download/${encodeURIComponent(f)}?token=${token}&handoff_id=${encodeURIComponent(downloadId)}`;
-      const res = await triggerBrowserDownload(streamUrl, f);
+      const res = await triggerBrowserDownload(streamUrl, f, downloadId);
       if (res && res.error) {
         failedCount++;
         lastError = res.error;
@@ -302,46 +315,35 @@ async function pollDownloadStatus(downloadId, token, tabId) {
     }
 
     if (failedCount === completedFiles.length) {
-      currentDownload = {
-        downloadId,
+      const errState = upsertDownload(downloadId, {
         state: 'error',
         error: `Could not save to browser: ${lastError || 'Permission error'}. (Files are saved in Downloads\\InstaGrab on your PC).`
-      };
-      broadcastProgress(currentDownload, tabId);
-      setTimeout(() => {
-        if (currentDownload && currentDownload.downloadId === downloadId) currentDownload = null;
-      }, 12000);
+      });
+      broadcastProgress(errState, tabId);
+      scheduleDownloadCleanup(downloadId, 15000);
       return;
     }
 
-    currentDownload = {
-      downloadId,
+    const doneState = upsertDownload(downloadId, {
       state: 'complete',
       progress: 100,
       filename: `${completedFiles.length - failedCount} files saved to browser downloads`
-    };
-
-    broadcastProgress(currentDownload, tabId);
-
-    setTimeout(() => {
-      if (currentDownload && currentDownload.downloadId === downloadId) currentDownload = null;
-    }, 10000);
+    });
+    broadcastProgress(doneState, tabId);
+    scheduleDownloadCleanup(downloadId, 15000);
   } else if (completedFilename) {
     const streamUrl = `${HELPER_BASE}/api/file/download/${encodeURIComponent(completedFilename)}?token=${token}&handoff_id=${encodeURIComponent(downloadId)}`;
-    const res = await triggerBrowserDownload(streamUrl, completedFilename);
+    const res = await triggerBrowserDownload(streamUrl, completedFilename, downloadId);
 
     if (res && res.error) {
       console.warn('[InstaGrab] Browser download hand-off failed:', res.error);
-      currentDownload = {
-        downloadId,
+      const errState = upsertDownload(downloadId, {
         state: 'error',
         error: `Could not save to browser: ${res.error}. (File is saved in Downloads\\InstaGrab on your PC).`,
         filename: completedFilename
-      };
-      broadcastProgress(currentDownload, tabId);
-      setTimeout(() => {
-        if (currentDownload && currentDownload.downloadId === downloadId) currentDownload = null;
-      }, 12000);
+      });
+      broadcastProgress(errState, tabId);
+      scheduleDownloadCleanup(downloadId, 15000);
       return;
     }
 
@@ -355,29 +357,21 @@ async function pollDownloadStatus(downloadId, token, tabId) {
       body: JSON.stringify({ downloadId })
     }).catch(() => {});
 
-    currentDownload = {
-      downloadId,
+    const doneState = upsertDownload(downloadId, {
       state: 'complete',
       progress: 100,
       filename: completedFilename
-    };
-
-    broadcastProgress(currentDownload, tabId);
-
-    setTimeout(() => {
-      if (currentDownload && currentDownload.downloadId === downloadId) currentDownload = null;
-    }, 10000);
+    });
+    broadcastProgress(doneState, tabId);
+    scheduleDownloadCleanup(downloadId, 15000);
   } else {
     // Neither completedFilename nor completedFiles was set (timeout or engine drop)
-    currentDownload = {
-      downloadId,
+    const errState = upsertDownload(downloadId, {
       state: 'error',
       error: 'Download timed out or Desktop Engine connection was interrupted.'
-    };
-    broadcastProgress(currentDownload, tabId);
-    setTimeout(() => {
-      if (currentDownload && currentDownload.downloadId === downloadId) currentDownload = null;
-    }, 10000);
+    });
+    broadcastProgress(errState, tabId);
+    scheduleDownloadCleanup(downloadId, 15000);
   }
 }
 
@@ -478,23 +472,25 @@ async function startDownload(url, formatType, quality, tabId = null, options = {
 
     const { downloadId } = await resp.json();
 
-    currentDownload = {
-      downloadId,
+    const initState = upsertDownload(downloadId, {
       tabId,
+      url,
+      formatType: formatType || 'video',
+      quality: quality || 'best',
       state: 'extracting',
-      progress: 0,
-      speed: '',
+      progress: 5,
+      speed: 'Starting...',
       eta: '',
       filename: ''
-    };
+    });
 
     // Broadcast starting state immediately
-    broadcastProgress(currentDownload, tabId);
+    broadcastProgress(initState, tabId);
 
     // Launch background status poller without awaiting so caller receives immediate ack
     pollDownloadStatus(downloadId, token, tabId);
 
-    return { success: true, downloadId };
+    return { success: true, downloadId, download: initState };
 
   } catch (err) {
     return { 
@@ -720,7 +716,18 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return true;
   }
   if (request.action === 'getActiveDownload') {
-    sendResponse(currentDownload);
+    const list = Array.from(activeDownloads.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    sendResponse(list[0] || null);
+    return true;
+  }
+  if (request.action === 'getActiveDownloads') {
+    const list = Array.from(activeDownloads.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    sendResponse(list);
+    return true;
+  }
+  if (request.action === 'dismissDownload') {
+    if (request.downloadId) activeDownloads.delete(request.downloadId);
+    sendResponse({ ok: true });
     return true;
   }
   if (request.action === 'fetchPngDataUrl') {
@@ -735,35 +742,42 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return true;
   }
   if (request.action === 'cancelDownload') {
-    cancelActiveDownload().then(sendResponse);
+    cancelActiveDownload(request.downloadId || null).then(sendResponse);
     return true;
   }
 });
 
 // Cancel active download in desktop helper and in browser
-async function cancelActiveDownload() {
-  if (!currentDownload || !currentDownload.downloadId) {
+async function cancelActiveDownload(targetDownloadId = null) {
+  let dlId = targetDownloadId;
+  if (!dlId) {
+    const activeList = Array.from(activeDownloads.values())
+      .filter(d => d.state !== 'complete' && d.state !== 'error')
+      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    dlId = activeList[0] ? activeList[0].downloadId : null;
+  }
+  if (!dlId) {
     return { success: false, error: 'No active download to cancel' };
   }
-  const dlId = currentDownload.downloadId;
-  const targetTabId = currentDownload.tabId || null;
+  const existing = activeDownloads.get(dlId);
+  const targetTabId = (existing && existing.tabId) || null;
   cancelledDownloadIds.add(dlId);
 
   // Immediately update UI state before network calls so cancellation feels instant
-  currentDownload = {
-    downloadId: dlId,
+  const cancelledState = upsertDownload(dlId, {
     tabId: targetTabId,
     state: 'error',
     error: 'Download cancelled by user'
-  };
-  broadcastProgress(currentDownload, targetTabId);
+  });
+  broadcastProgress(cancelledState, targetTabId);
 
-  // Cancel in Chrome downloads if browser stream is active
-  if (activeChromeDownloadId && chrome.downloads && chrome.downloads.cancel) {
+  // Cancel in Chrome downloads if browser stream is active for this downloadId
+  const chromeDlId = activeChromeDownloadIds.get(dlId);
+  if (chromeDlId && chrome.downloads && chrome.downloads.cancel) {
     try {
-      chrome.downloads.cancel(activeChromeDownloadId, () => {});
+      chrome.downloads.cancel(chromeDlId, () => {});
     } catch (_) {}
-    activeChromeDownloadId = null;
+    activeChromeDownloadIds.delete(dlId);
   }
 
   // Cancel in desktop helper engine
@@ -782,12 +796,6 @@ async function cancelActiveDownload() {
     }
   }
 
-  setTimeout(() => {
-    if (currentDownload && currentDownload.downloadId === dlId) {
-      currentDownload = null;
-    }
-    cancelledDownloadIds.delete(dlId);
-  }, 5000);
-
-  return { success: true };
+  scheduleDownloadCleanup(dlId, 6000);
+  return { success: true, downloadId: dlId };
 }

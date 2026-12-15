@@ -12,12 +12,11 @@ document.addEventListener('DOMContentLoaded', async () => {
   const btnAudio = document.getElementById('btn-audio');
   const qualitySelect = document.getElementById('quality-select');
 
-  const progressBox = document.getElementById('progress-box');
-  const progState = document.getElementById('prog-state');
-  const progPct = document.getElementById('prog-pct');
-  const progFill = document.getElementById('prog-fill');
-  const progSpeed = document.getElementById('prog-speed');
-  const progEta = document.getElementById('prog-eta');
+  const queueSection = document.getElementById('queue-section');
+  const queueTitle = document.getElementById('queue-title');
+  const queueClearBtn = document.getElementById('queue-clear-btn');
+  const queueList = document.getElementById('queue-list');
+  const downloadsMap = new Map();
   const urlActionBtn = document.getElementById('url-action-btn');
   const ytTrimBox = document.getElementById('yt-trim-box');
   const ytStartInput = document.getElementById('yt-start-time');
@@ -268,101 +267,126 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  // Cancel active download button listener
-  const cancelBtnEl = document.getElementById('cancel-btn');
-  if (cancelBtnEl) {
-    cancelBtnEl.addEventListener('click', (e) => {
-      e.preventDefault();
-      cancelBtnEl.disabled = true;
-      cancelBtnEl.innerHTML = '<span>Cancelling...</span>';
-      chrome.runtime.sendMessage({ action: 'cancelDownload' }, (res) => {
-        cancelBtnEl.disabled = false;
-        cancelBtnEl.innerHTML = `
-          <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
-          <span>Cancel Download</span>
-        `;
-        progressBox.style.display = 'none';
-        downloadBtn.disabled = false;
-        btnText.textContent = currentFormat === 'audio' ? 'Download Audio (MP3)' : 'Download to Browser';
-        if (res && res.error) {
-          showMessage(res.error, true);
-        } else {
-          showMessage('Download cancelled', false);
-        }
-      });
+  function escapeHtml(str) {
+    return String(str || '').replace(/[&<>"']/g, (ch) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[ch]));
+  }
+
+  function renderDownloadsQueue() {
+    if (!queueSection || !queueList) return;
+    const items = Array.from(downloadsMap.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    if (items.length === 0) {
+      queueSection.style.display = 'none';
+      queueList.innerHTML = '';
+      return;
+    }
+
+    queueSection.style.display = 'flex';
+    const activeCount = items.filter(d => d.state !== 'complete' && d.state !== 'error').length;
+    const doneCount = items.length - activeCount;
+    if (queueTitle) {
+      queueTitle.textContent = activeCount > 0 ? `Active Downloads (${activeCount})` : `Recent (${items.length})`;
+    }
+    if (queueClearBtn) {
+      queueClearBtn.style.display = doneCount > 0 ? 'inline-block' : 'none';
+    }
+
+    queueList.innerHTML = items.map(item => {
+      const isComplete = item.state === 'complete';
+      const isError = item.state === 'error';
+      const pct = isComplete ? 100 : (isError ? 100 : Math.max(2, Math.min(100, Math.round(item.progress || 0))));
+      const displayName = item.filename || item.url || 'Media Download';
+      const badgeLabel = isComplete ? '✓' : (isError ? 'Failed' : `${pct}%`);
+      const badgeCls = isComplete ? 'complete' : (isError ? 'error' : '');
+      let statusLeft = '';
+      if (isComplete) {
+        statusLeft = 'Saved to browser downloads';
+      } else if (isError) {
+        statusLeft = item.error || 'Download failed';
+      } else if (item.state === 'extracting') {
+        statusLeft = item.speed || 'Extracting streams...';
+      } else if (item.state === 'processing') {
+        statusLeft = item.speed || 'Finalizing media...';
+      } else {
+        statusLeft = item.speed || 'Downloading...';
+      }
+      const statusRight = (!isComplete && !isError && item.eta) ? `ETA ${item.eta}` : '';
+
+      return `
+        <div class="dl-item" data-id="${escapeHtml(item.downloadId)}">
+          <div class="dl-top">
+            <span class="dl-name" title="${escapeHtml(displayName)}">${escapeHtml(displayName)}</span>
+            <div class="dl-right">
+              <span class="dl-pct ${badgeCls}">${badgeLabel}</span>
+              ${(!isComplete && !isError)
+                ? `<button type="button" class="dl-icon-btn cancel" data-action="cancel" data-id="${escapeHtml(item.downloadId)}" title="Cancel download">×</button>`
+                : `<button type="button" class="dl-icon-btn dismiss" data-action="dismiss" data-id="${escapeHtml(item.downloadId)}" title="Dismiss">×</button>`
+              }
+            </div>
+          </div>
+          <div class="dl-track">
+            <div class="dl-fill ${badgeCls}" style="width: ${pct}%;"></div>
+          </div>
+          <div class="dl-meta">
+            <span title="${escapeHtml(statusLeft)}">${escapeHtml(statusLeft)}</span>
+            <span>${escapeHtml(statusRight)}</span>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function upsertDownloadItem(data) {
+    if (!data || !data.downloadId) return;
+    const prev = downloadsMap.get(data.downloadId) || { createdAt: Date.now() };
+    downloadsMap.set(data.downloadId, { ...prev, ...data });
+    renderDownloadsQueue();
+  }
+
+  if (queueList) {
+    queueList.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-action]');
+      if (!btn) return;
+      const dlId = btn.getAttribute('data-id');
+      const act = btn.getAttribute('data-action');
+      if (!dlId) return;
+      if (act === 'cancel') {
+        btn.disabled = true;
+        upsertDownloadItem({ downloadId: dlId, state: 'error', error: 'Download cancelled by user' });
+        chrome.runtime.sendMessage({ action: 'cancelDownload', downloadId: dlId });
+      } else if (act === 'dismiss') {
+        downloadsMap.delete(dlId);
+        renderDownloadsQueue();
+        chrome.runtime.sendMessage({ action: 'dismissDownload', downloadId: dlId });
+      }
     });
   }
 
-  // Live progress display logic
-  function renderProgress(data) {
-    if (!data || !data.state) return;
-
-    const cancelBtn = document.getElementById('cancel-btn');
-
-    if (data.state === 'complete') {
-      progressBox.style.display = 'block';
-      if (cancelBtn) cancelBtn.style.display = 'none';
-      progFill.style.width = '100%';
-      progPct.textContent = '100%';
-      progState.textContent = '✓ Download complete!';
-      progSpeed.textContent = data.filename || 'Saved to browser downloads';
-      progEta.textContent = '';
-      downloadBtn.disabled = false;
-      btnText.textContent = 'Downloaded ✓';
-      showMessage('✓ Saved to your browser downloads!', false);
-      setTimeout(() => {
-        progressBox.style.display = 'none';
-        btnText.textContent = currentFormat === 'audio' ? 'Download Audio (MP3)' : 'Download to Browser';
-      }, 4000);
-      return;
-    }
-
-    if (data.state === 'error') {
-      progressBox.style.display = 'none';
-      if (cancelBtn) cancelBtn.style.display = 'none';
-      downloadBtn.disabled = false;
-      btnText.textContent = currentFormat === 'audio' ? 'Download Audio (MP3)' : 'Download to Browser';
-      showMessage(data.error || 'Download failed during extraction', true);
-      return;
-    }
-
-    // In-progress states (extracting, downloading, processing)
-    progressBox.style.display = 'block';
-    if (cancelBtn) cancelBtn.style.display = 'inline-flex';
-    downloadBtn.disabled = true;
-    btnText.textContent = 'Downloading...';
-
-    const pct = Math.max(2, Math.min(100, Math.round(data.progress || 0)));
-    progFill.style.width = pct + '%';
-    progPct.textContent = pct + '%';
-
-    if (data.state === 'extracting') {
-      progState.textContent = 'Extracting media streams...';
-      progSpeed.textContent = 'Analyzing source...';
-      progEta.textContent = '';
-    } else if (data.state === 'processing') {
-      progState.textContent = 'Muxing & finalizing video...';
-      progSpeed.textContent = 'Applying NLE optimizations';
-      progEta.textContent = '';
-    } else {
-      progState.textContent = 'Downloading...';
-      progSpeed.textContent = data.speed || 'Downloading';
-      progEta.textContent = data.eta ? 'ETA ' + data.eta : '';
-    }
+  if (queueClearBtn) {
+    queueClearBtn.addEventListener('click', () => {
+      for (const [id, item] of downloadsMap.entries()) {
+        if (item.state === 'complete' || item.state === 'error') {
+          downloadsMap.delete(id);
+          chrome.runtime.sendMessage({ action: 'dismissDownload', downloadId: id });
+        }
+      }
+      renderDownloadsQueue();
+    });
   }
 
-  // Check if a background download is already in progress
+  // Load all active/recent background downloads on popup open
   if (chrome.runtime && chrome.runtime.sendMessage) {
-    chrome.runtime.sendMessage({ action: 'getActiveDownload' }, (dl) => {
-      if (dl && dl.downloadId && dl.state !== 'complete' && dl.state !== 'error') {
-        renderProgress(dl);
+    chrome.runtime.sendMessage({ action: 'getActiveDownloads' }, (list) => {
+      if (Array.isArray(list)) {
+        list.forEach(item => upsertDownloadItem(item));
       }
     });
 
-    // Listen for real-time progress broadcast from background.js
+    // Listen for real-time progress broadcasts from background.js
     chrome.runtime.onMessage.addListener((msg) => {
-      if (msg && msg.action === 'downloadProgress') {
-        renderProgress(msg);
+      if (msg && msg.action === 'downloadProgress' && msg.downloadId) {
+        upsertDownloadItem(msg);
       }
     });
   }
@@ -553,11 +577,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     downloadBtn.disabled = true;
-    btnText.textContent = 'Starting...';
+    btnText.textContent = 'Adding...';
     msgEl.style.display = 'none';
-
-    // Show progress box immediately
-    renderProgress({ state: 'extracting', progress: 5, speed: 'Contacting engine...' });
 
     chrome.runtime.sendMessage(
       { 
@@ -568,21 +589,16 @@ document.addEventListener('DOMContentLoaded', async () => {
         options
       },
       (res) => {
+        downloadBtn.disabled = false;
+        btnText.textContent = currentFormat === 'audio' ? 'Download Audio (MP3)' : 'Download to Browser';
         if (chrome.runtime.lastError || !res) {
-          downloadBtn.disabled = false;
-          btnText.textContent = currentFormat === 'audio' ? 'Download Audio (MP3)' : 'Download to Browser';
-          progressBox.style.display = 'none';
           showMessage('Desktop Engine offline. Please launch InstaGrab.', true);
           return;
         }
 
-        if (res.success) {
-          // Download task accepted! Background service worker will stream progress updates
-          btnText.textContent = 'Downloading...';
-        } else {
-          downloadBtn.disabled = false;
-          btnText.textContent = currentFormat === 'audio' ? 'Download Audio (MP3)' : 'Download to Browser';
-          progressBox.style.display = 'none';
+        if (res.success && res.download) {
+          upsertDownloadItem(res.download);
+        } else if (!res.success) {
           showMessage(res.error || 'Desktop Engine offline. Please launch InstaGrab.', true);
         }
       }

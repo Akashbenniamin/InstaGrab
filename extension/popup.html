@@ -445,35 +445,133 @@
       fill: none;
     }
 
-    /* Live Progress Card */
-    .progress-box {
-      padding: 10px;
-      background: var(--bg-input);
-      border: 1px solid var(--border-color);
-      border-radius: 10px;
+    /* Multi-Download Queue */
+    .queue-section {
       display: none;
+      flex-direction: column;
+      gap: 7px;
+      margin-top: 2px;
     }
 
-    .progress-header {
+    .queue-header {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      margin-bottom: 6px;
+      font-size: 10.5px;
+      font-weight: 700;
+      color: var(--text-secondary);
+      padding: 0 2px;
+    }
+
+    .queue-clear-btn {
+      background: none;
+      border: none;
+      color: var(--accent-color);
+      font-size: 10px;
+      font-weight: 600;
+      cursor: pointer;
+      display: none;
+    }
+
+    .queue-clear-btn:hover {
+      text-decoration: underline;
+    }
+
+    .queue-list {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      max-height: 220px;
+      overflow-y: auto;
+      padding-right: 2px;
+    }
+
+    .dl-item {
+      padding: 9px 10px;
+      background: var(--bg-input);
+      border: 1px solid var(--border-color);
+      border-radius: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .dl-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .dl-name {
       font-size: 11px;
       font-weight: 600;
       color: var(--text-primary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      flex: 1;
+      min-width: 0;
     }
 
-    .progress-track {
+    .dl-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .dl-pct {
+      font-size: 10.5px;
+      font-weight: 700;
+      color: var(--accent-color);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .dl-pct.complete {
+      color: #10b981;
+    }
+
+    .dl-pct.error {
+      color: #ef4444;
+    }
+
+    .dl-icon-btn {
+      width: 19px;
+      height: 19px;
+      border-radius: 6px;
+      border: 1px solid var(--border-color);
+      background: var(--bg-card);
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      font-size: 12px;
+      line-height: 1;
+      transition: all 0.14s ease;
+    }
+
+    .dl-icon-btn.cancel:hover {
+      background: #ef4444;
+      color: #ffffff;
+      border-color: #ef4444;
+    }
+
+    .dl-icon-btn.dismiss:hover {
+      color: var(--text-primary);
+      border-color: var(--accent-color);
+    }
+
+    .dl-track {
       width: 100%;
-      height: 5px;
+      height: 4.5px;
       background: var(--bg-card);
       border-radius: 999px;
       overflow: hidden;
-      margin-bottom: 6px;
     }
 
-    .progress-fill {
+    .dl-fill {
       height: 100%;
       width: 0%;
       background: var(--btn-primary-bg);
@@ -481,49 +579,23 @@
       border-radius: 999px;
     }
 
-    .progress-detail {
-      font-size: 10px;
+    .dl-fill.complete {
+      background: #10b981;
+    }
+
+    .dl-fill.error {
+      background: #ef4444;
+    }
+
+    .dl-meta {
+      font-size: 9.5px;
       color: var(--text-secondary);
       display: flex;
       justify-content: space-between;
+      gap: 6px;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
-    }
-
-    .progress-actions {
-      margin-top: 8px;
-      display: flex;
-      justify-content: flex-end;
-    }
-
-    .cancel-btn {
-      padding: 4px 10px;
-      background: rgba(239, 68, 68, 0.1);
-      color: #ef4444;
-      border: 1px solid rgba(239, 68, 68, 0.28);
-      border-radius: 7px;
-      font-size: 10.5px;
-      font-weight: 600;
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      transition: all 0.15s ease;
-    }
-
-    .cancel-btn:hover {
-      background: #ef4444;
-      color: #ffffff;
-      border-color: #ef4444;
-    }
-
-    .cancel-btn svg {
-      width: 12px;
-      height: 12px;
-      stroke: currentColor;
-      stroke-width: 2.3;
-      fill: none;
     }
 
     #msg {
@@ -628,24 +700,12 @@
       <span id="btn-text">Download to Browser</span>
     </button>
 
-    <div id="progress-box" class="progress-box">
-      <div class="progress-header">
-        <span id="prog-state">Downloading...</span>
-        <span id="prog-pct">0%</span>
+    <div id="queue-section" class="queue-section">
+      <div class="queue-header">
+        <span id="queue-title">Downloads</span>
+        <button type="button" id="queue-clear-btn" class="queue-clear-btn">Clear Done</button>
       </div>
-      <div class="progress-track">
-        <div id="prog-fill" class="progress-fill"></div>
-      </div>
-      <div class="progress-detail">
-        <span id="prog-speed">Connecting to engine...</span>
-        <span id="prog-eta"></span>
-      </div>
-      <div class="progress-actions">
-        <button type="button" id="cancel-btn" class="cancel-btn" title="Cancel this download">
-          <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
-          <span>Cancel</span>
-        </button>
-      </div>
+      <div id="queue-list" class="queue-list"></div>
     </div>
 
     <div id="msg"></div>
