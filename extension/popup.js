@@ -17,7 +17,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   const progSpeed = document.getElementById('prog-speed');
   const progEta = document.getElementById('prog-eta');
   const urlActionBtn = document.getElementById('url-action-btn');
-  const bannerAd = document.getElementById('popup-banner-ad');
   const ytTrimBox = document.getElementById('yt-trim-box');
   const ytStartInput = document.getElementById('yt-start-time');
   const ytEndInput = document.getElementById('yt-end-time');
@@ -237,7 +236,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (res && res.ok) {
         dot.classList.add('connected');
         statusText.textContent = 'Active (18765)';
-        if (bannerAd) bannerAd.style.display = 'none';
         // Sync theme from helper if local extension theme is unset
         fetch('http://127.0.0.1:18765/api/config', {
           headers: { 'X-Requested-With': 'InstaGrab' }

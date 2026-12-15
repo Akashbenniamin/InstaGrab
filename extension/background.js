@@ -280,13 +280,25 @@ async function pollDownloadStatus(downloadId, token, tabId) {
     let lastError = null;
     for (let i = 0; i < completedFiles.length; i++) {
       const f = completedFiles[i];
-      const streamUrl = `${HELPER_BASE}/api/file/download/${encodeURIComponent(f)}?token=${token}`;
+      const streamUrl = `${HELPER_BASE}/api/file/download/${encodeURIComponent(f)}?token=${token}&handoff_id=${encodeURIComponent(downloadId)}`;
       const res = await triggerBrowserDownload(streamUrl, f);
       if (res && res.error) {
         failedCount++;
         lastError = res.error;
       }
       await new Promise(r => setTimeout(r, 350));
+    }
+
+    if (failedCount === 0) {
+      fetch(`${HELPER_BASE}/api/file/handoff-cleanup`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'InstaGrab',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({ downloadId })
+      }).catch(() => {});
     }
 
     if (failedCount === completedFiles.length) {
@@ -315,7 +327,7 @@ async function pollDownloadStatus(downloadId, token, tabId) {
       if (currentDownload && currentDownload.downloadId === downloadId) currentDownload = null;
     }, 10000);
   } else if (completedFilename) {
-    const streamUrl = `${HELPER_BASE}/api/file/download/${encodeURIComponent(completedFilename)}?token=${token}`;
+    const streamUrl = `${HELPER_BASE}/api/file/download/${encodeURIComponent(completedFilename)}?token=${token}&handoff_id=${encodeURIComponent(downloadId)}`;
     const res = await triggerBrowserDownload(streamUrl, completedFilename);
 
     if (res && res.error) {
@@ -332,6 +344,16 @@ async function pollDownloadStatus(downloadId, token, tabId) {
       }, 12000);
       return;
     }
+
+    fetch(`${HELPER_BASE}/api/file/handoff-cleanup`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'InstaGrab',
+        'Authorization': `Bearer ${token}`
+      },
+      body: JSON.stringify({ downloadId })
+    }).catch(() => {});
 
     currentDownload = {
       downloadId,
@@ -401,7 +423,8 @@ async function startDownload(url, formatType, quality, tabId = null, options = {
       url: url,
       format_type: formatType || 'video',
       quality: quality || 'best',
-      as_zip: options.as_zip !== undefined ? options.as_zip : true
+      as_zip: options.as_zip !== undefined ? options.as_zip : true,
+      browser_handoff: true
     };
     if (options.item_index !== undefined) {
       downloadPayload.item_index = options.item_index;

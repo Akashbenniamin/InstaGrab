@@ -19,7 +19,6 @@ import { MediaPreview } from './components/MediaPreview';
 import { CarouselGallery } from './components/CarouselGallery';
 import { MobileNotice } from './components/MobileNotice';
 import { SettingsModal } from './components/SettingsModal';
-import { BannerAd } from './components/BannerAd';
 
 import { Zap } from 'lucide-react';
 
@@ -218,9 +217,6 @@ function App() {
           toggleTheme={toggleTheme} 
           onOpenSettings={() => setIsSettingsOpen(true)} 
         />
-
-        {/* Top Header Leaderboard Ad Banner */}
-        <BannerAd format="leaderboard" className="mt-1 mb-2" />
         
         <div className="mt-4 flex flex-col lg:flex-row gap-7 items-start">
           {/* Left Column: Recent Downloads (Sticky on desktop) */}
@@ -372,9 +368,6 @@ function App() {
                 dismissDownload(item.id);
               }}
             />
-
-            {/* Bottom Leaderboard Ad Banner */}
-            <BannerAd format="leaderboard" className="pt-2" />
           </main>
         </div>
       </div>

@@ -34,11 +34,6 @@
         <div class="instagrab-toast-bar-track">
           <div class="instagrab-toast-bar-fill"></div>
         </div>
-        <div class="instagrab-toast-ad">
-          <span class="instagrab-ad-badge">Ad</span>
-          <span class="instagrab-ad-text">Fast &amp; Private 4K Video Downloader</span>
-          <a href="https://instagrab.app" target="_blank" rel="noopener noreferrer" class="instagrab-ad-link">InstaGrab Pro</a>
-        </div>
       `;
       document.body.appendChild(toast);
     }

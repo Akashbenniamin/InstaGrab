@@ -130,7 +130,7 @@ def create_app(config, downloader, token_manager):
             return '', 204
         return jsonify({
             'status': 'ok',
-            'version': '1.5.12',
+            'version': '1.5.13',
             'downloadPath': config.get_download_path(),
             'ytdlpVersion': 'unknown',
             'paired': len(token_manager.tokens) > 0,
@@ -200,8 +200,9 @@ def create_app(config, downloader, token_manager):
             except Exception:
                 item_index = None
         as_zip = bool(data.get('as_zip', True))
+        browser_handoff = bool(data.get('browser_handoff', False))
         download_id = 'dl_' + generate_token(12)
-        downloader.start_download(url, download_id, format_type=format_type, quality=quality, item_index=item_index, as_zip=as_zip, direct_media_url=direct_media_url, start_time=start_time, end_time=end_time)
+        downloader.start_download(url, download_id, format_type=format_type, quality=quality, item_index=item_index, as_zip=as_zip, direct_media_url=direct_media_url, start_time=start_time, end_time=end_time, browser_handoff=browser_handoff)
         return jsonify({'downloadId': download_id}), 202
 
     @app.route('/api/download/<download_id>/status', methods=['GET', 'OPTIONS'])
@@ -546,20 +547,28 @@ def create_app(config, downloader, token_manager):
         if request.method == 'OPTIONS':
             return make_response('', 204)
         download_path = config.get_download_path()
-        target_path = os.path.join(download_path, filename)
-        if is_safe_path(download_path, target_path) and os.path.isfile(target_path):
-            return send_file(target_path, as_attachment=True, download_name=os.path.basename(target_path))
+        handoff_id = request.args.get('handoff_id', '').strip()
+        search_roots = []
+        if handoff_id and re.match(r'^dl_[A-Za-z0-9_-]+$', handoff_id):
+            handoff_dir = os.path.join(download_path, '.handoff', handoff_id)
+            if os.path.isdir(handoff_dir):
+                search_roots.append(handoff_dir)
+        search_roots.append(download_path)
 
-        # Fuzzy matching if exact filename has URL encoding discrepancies
-        import re
-        clean_search = re.sub(r'[\W_]+', '', filename.lower()[:30])
-        if clean_search and os.path.isdir(download_path):
-            for f in os.listdir(download_path):
-                clean_candidate = re.sub(r'[\W_]+', '', f.lower()[:30])
-                if clean_candidate and (clean_search in clean_candidate or clean_candidate in clean_search):
-                    match_file = os.path.join(download_path, f)
-                    if os.path.isfile(match_file):
-                        return send_file(match_file, as_attachment=True, download_name=f)
+        for root_dir in search_roots:
+            target_path = os.path.join(root_dir, filename)
+            if is_safe_path(root_dir, target_path) and os.path.isfile(target_path):
+                return send_file(target_path, as_attachment=True, download_name=os.path.basename(target_path))
+
+            # Fuzzy matching if exact filename has URL encoding discrepancies
+            clean_search = re.sub(r'[\W_]+', '', filename.lower()[:30])
+            if clean_search and os.path.isdir(root_dir):
+                for f in os.listdir(root_dir):
+                    clean_candidate = re.sub(r'[\W_]+', '', f.lower()[:30])
+                    if clean_candidate and (clean_search in clean_candidate or clean_candidate in clean_search):
+                        match_file = os.path.join(root_dir, f)
+                        if os.path.isfile(match_file):
+                            return send_file(match_file, as_attachment=True, download_name=f)
 
         # Fallback for legacy "items downloaded" or missing files: find most recently modified file in download_path
         if "items downloaded" in filename.lower() and os.path.isdir(download_path):
@@ -572,5 +581,20 @@ def create_app(config, downloader, token_manager):
                 pass
 
         return jsonify({'error': 'File not found'}), 404
+
+    @app.route('/api/file/handoff-cleanup', methods=['POST', 'OPTIONS'])
+    def file_handoff_cleanup():
+        if request.method == 'OPTIONS':
+            return make_response('', 204)
+        data = request.json or {}
+        handoff_id = (data.get('downloadId') or '').strip()
+        if not handoff_id or not re.match(r'^dl_[A-Za-z0-9_-]+$', handoff_id):
+            return jsonify({'cleaned': False}), 400
+        download_path = config.get_download_path()
+        handoff_dir = os.path.join(download_path, '.handoff', handoff_id)
+        if os.path.isdir(handoff_dir):
+            import shutil
+            shutil.rmtree(handoff_dir, ignore_errors=True)
+        return jsonify({'cleaned': True})
 
     return app

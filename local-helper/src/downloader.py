@@ -224,11 +224,11 @@ class Downloader:
             return f"{h}h{m:02d}m{s:02d}s"
         return f"{m:02d}m{s:02d}s"
 
-    def start_download(self, url: str, download_id: str, format_type: str = 'video', quality: str = 'best', item_index: int = None, as_zip: bool = True, direct_media_url: str = None, start_time=None, end_time=None) -> None:
+    def start_download(self, url: str, download_id: str, format_type: str = 'video', quality: str = 'best', item_index: int = None, as_zip: bool = True, direct_media_url: str = None, start_time=None, end_time=None, browser_handoff: bool = False) -> None:
         self.progress_store.create(download_id)
         thread = threading.Thread(
             target=self._download_thread,
-            args=(url, download_id, format_type, quality, item_index, as_zip, direct_media_url, start_time, end_time),
+            args=(url, download_id, format_type, quality, item_index, as_zip, direct_media_url, start_time, end_time, browser_handoff),
             daemon=True
         )
         thread.start()
@@ -614,7 +614,7 @@ class Downloader:
             shutil.move(trimmed_path, input_path)
         return input_path
 
-    def _download_thread(self, url: str, download_id: str, format_type: str = 'video', quality: str = 'best', item_index: int = None, as_zip: bool = True, direct_media_url: str = None, start_time=None, end_time=None):
+    def _download_thread(self, url: str, download_id: str, format_type: str = 'video', quality: str = 'best', item_index: int = None, as_zip: bool = True, direct_media_url: str = None, start_time=None, end_time=None, browser_handoff: bool = False):
         is_valid, err_msg, platform = validate_media_url(url)
         if not is_valid:
             self.progress_store.update(download_id, state='error', error=err_msg, errorType='unknown')
@@ -628,7 +628,10 @@ class Downloader:
         if platform == 'instagram':
             url = normalize_instagram_url(url)
 
-        base_path = self.config.get_download_path()
+        root_download_path = self.config.get_download_path()
+        base_path = os.path.join(root_download_path, '.handoff', download_id) if browser_handoff else root_download_path
+        if browser_handoff:
+            os.makedirs(base_path, exist_ok=True)
 
         with self.active_downloads_lock:
             self.active_downloads[download_id] = {'cancel': False}
@@ -780,8 +783,7 @@ class Downloader:
                 max_seen_pct[0] = cur_pct
                 self.progress_store.update(download_id, state='processing', progress=round(cur_pct, 1), speed='Finalizing media file...')
 
-        base_path = self.config.get_download_path()
-        job_temp_dir = os.path.join(base_path, '.tmp', download_id)
+        job_temp_dir = os.path.join(root_download_path, '.tmp', download_id)
         try:
             os.makedirs(job_temp_dir, exist_ok=True)
         except Exception:
