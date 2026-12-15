@@ -38,73 +38,21 @@ interface ThemeOption {
 
 const THEME_OPTIONS: ThemeOption[] = [
   {
-    id: 'system',
-    name: 'System Default',
-    description: 'Syncs automatically with your OS light/dark appearance',
-    previewBg: 'bg-gradient-to-r from-gray-200 to-gray-900',
-    previewCard: 'bg-gradient-to-r from-white to-gray-800',
-    accent: '#2563eb'
-  },
-  {
-    id: 'creators',
-    name: 'Creators Blue',
-    description: 'Modern SaaS slate canvas with crisp royal blue accents',
-    badge: 'Popular',
-    previewBg: 'bg-[#f8fafc]',
-    previewCard: 'bg-[#ffffff]',
-    accent: '#2563eb'
-  },
-  {
     id: 'dark',
-    name: 'Midnight Studio',
-    description: 'Refined dark slate with vivid electric sky blue accents',
-    badge: 'Pro Dark',
-    previewBg: 'bg-[#0b0f19]',
-    previewCard: 'bg-[#131b2e]',
-    accent: '#38bdf8'
+    name: 'Minimal Dark',
+    description: 'Deep obsidian zinc canvas with crisp indigo accents',
+    badge: 'Default',
+    previewBg: 'bg-[#09090b]',
+    previewCard: 'bg-[#111114]',
+    accent: '#6366f1'
   },
   {
     id: 'light',
     name: 'Minimal Light',
-    description: 'Clean, crisp white interface with modern royal indigo accents',
-    previewBg: 'bg-[#f9fafb]',
+    description: 'Clean studio off-white surface with refined indigo accents',
+    previewBg: 'bg-[#fafafa]',
     previewCard: 'bg-[#ffffff]',
     accent: '#4f46e5'
-  },
-  {
-    id: 'cyberpunk',
-    name: 'Cyberpunk Neon',
-    description: 'Deep space dark with electric cyan and neon violet accents',
-    badge: 'Vivid',
-    previewBg: 'bg-[#070a14]',
-    previewCard: 'bg-[#0f1526]',
-    accent: '#06b6d4'
-  },
-  {
-    id: 'sunset',
-    name: 'Sunset Amber',
-    description: 'Warm twilight glow with amber and coral gradients',
-    previewBg: 'bg-[#140d12]',
-    previewCard: 'bg-[#20141d]',
-    accent: '#f43f5e'
-  },
-  {
-    id: 'oled',
-    name: 'OLED Midnight',
-    description: 'True pitch #000000 black for maximum contrast and battery life',
-    badge: 'Pure Black',
-    previewBg: 'bg-[#000000]',
-    previewCard: 'bg-[#0d0d0d]',
-    accent: '#ffffff'
-  },
-  {
-    id: 'emerald',
-    name: 'Emerald Obsidian',
-    description: 'Luxurious deep obsidian with luminous emerald green accents',
-    badge: 'New',
-    previewBg: 'bg-[#060f0a]',
-    previewCard: 'bg-[#0d1a12]',
-    accent: '#10b981'
   }
 ];
 

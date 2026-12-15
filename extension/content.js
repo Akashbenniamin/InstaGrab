@@ -626,6 +626,13 @@
     const panel = document.createElement('div');
     panel.id = 'instagrab-mini-panel';
     panel.className = 'instagrab-mini-panel';
+    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+      chrome.storage.local.get(['pref_theme'], (res) => {
+        if (res && (res.pref_theme === 'light' || res.pref_theme === 'creators')) {
+          panel.classList.add('instagrab-mp-light');
+        }
+      });
+    }
     panel.innerHTML = `
       <div class="instagrab-mp-header">
         <div class="instagrab-mp-title">

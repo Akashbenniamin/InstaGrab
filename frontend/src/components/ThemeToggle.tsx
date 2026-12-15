@@ -7,19 +7,19 @@ interface Props {
 }
 
 export function ThemeToggle({ theme, toggleTheme }: Props) {
-  const isDark = theme !== 'light';
+  const isDark = theme === 'dark';
 
   return (
     <button
       onClick={toggleTheme}
       aria-label="Toggle theme"
-      title={isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}
-      className="p-2 rounded-xl hover:bg-gray-200/70 dark:hover:bg-gray-800 transition-colors cursor-pointer text-gray-600 dark:text-gray-300"
+      title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+      className="p-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] hover:bg-[var(--bg-input)] transition-colors cursor-pointer text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
     >
-      {theme === 'light' ? (
-        <Moon className="w-5 h-5" />
+      {isDark ? (
+        <Sun className="w-4 h-4" />
       ) : (
-        <Sun className="w-5 h-5" />
+        <Moon className="w-4 h-4" />
       )}
     </button>
   );

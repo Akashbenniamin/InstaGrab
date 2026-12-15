@@ -1,6 +1,8 @@
 document.addEventListener('DOMContentLoaded', async () => {
   const dot = document.getElementById('dot');
+  const statusBadge = document.getElementById('status-badge');
   const statusText = document.getElementById('status-text');
+  const themeToggleBtn = document.getElementById('theme-toggle-btn');
   const detectedPill = document.getElementById('detected-pill');
   const urlInput = document.getElementById('url-input');
   const downloadBtn = document.getElementById('download-btn');
@@ -116,36 +118,42 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   let currentFormat = 'video';
-  let currentTheme = 'sunset';
+  let currentTheme = 'dark';
   let detectedDirectMediaUrl = null;
 
-  // Apply Theme Function
+  const SUN_SVG = `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2"></path><path d="M12 20v2"></path><path d="m4.93 4.93 1.41 1.41"></path><path d="m17.66 17.66 1.41 1.41"></path><path d="M2 12h2"></path><path d="M20 12h2"></path><path d="m6.34 17.66-1.41 1.41"></path><path d="m19.07 4.93-1.41 1.41"></path></svg>`;
+  const MOON_SVG = `<svg viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path></svg>`;
+
+  function normalizeTheme(th) {
+    return (th === 'light' || th === 'creators') ? 'light' : 'dark';
+  }
+
+  // Apply Theme Function (1 Dark, 1 Light)
   function setTheme(th) {
-    if (!th) return;
-    currentTheme = th;
-    document.body.className = th;
-    document.querySelectorAll('.theme-dot').forEach(dotEl => {
-      dotEl.classList.toggle('active', dotEl.getAttribute('data-theme') === th);
-    });
+    const clean = normalizeTheme(th);
+    currentTheme = clean;
+    document.body.className = clean;
+    if (themeToggleBtn) {
+      themeToggleBtn.innerHTML = clean === 'dark' ? SUN_SVG : MOON_SVG;
+      themeToggleBtn.title = clean === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode';
+    }
     if (chrome.storage && chrome.storage.local) {
-      chrome.storage.local.set({ pref_theme: th });
+      chrome.storage.local.set({ pref_theme: clean });
     }
     try {
       fetch('http://127.0.0.1:18765/api/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'InstaGrab' },
-        body: JSON.stringify({ theme: th })
+        body: JSON.stringify({ theme: clean })
       }).catch(() => {});
     } catch {}
   }
 
-  // Bind theme selector dots
-  document.querySelectorAll('.theme-dot').forEach(dotEl => {
-    dotEl.addEventListener('click', () => {
-      const th = dotEl.getAttribute('data-theme');
-      if (th) setTheme(th);
+  if (themeToggleBtn) {
+    themeToggleBtn.addEventListener('click', () => {
+      setTheme(currentTheme === 'dark' ? 'light' : 'dark');
     });
-  });
+  }
 
   const VIDEO_QUALITIES = [
     { value: 'best', label: 'Best Quality (Up to 4K)' },
@@ -182,7 +190,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (res && res.pref_theme) {
         setTheme(res.pref_theme);
       } else {
-        setTheme('sunset');
+        setTheme('dark');
       }
 
       if (res && res.pref_format) {
@@ -198,7 +206,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       updateQualityOptions(currentFormat, (res && res.pref_quality) || 'best');
     });
   } else {
-    setTheme('sunset');
+    setTheme('dark');
     updateQualityOptions('video');
   }
 
@@ -235,7 +243,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     chrome.runtime.sendMessage({ action: 'checkHealth' }, (res) => {
       if (res && res.ok) {
         dot.classList.add('connected');
-        statusText.textContent = 'Active (18765)';
+        if (statusBadge) statusBadge.classList.add('connected');
+        statusText.textContent = 'Active';
         // Sync theme from helper if local extension theme is unset
         fetch('http://127.0.0.1:18765/api/config', {
           headers: { 'X-Requested-With': 'InstaGrab' }
@@ -252,6 +261,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         }).catch(() => {});
       } else {
         dot.classList.remove('connected');
+        if (statusBadge) statusBadge.classList.remove('connected');
         statusText.textContent = 'Offline';
         statusText.style.color = '#ef4444';
       }

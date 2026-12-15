@@ -42,18 +42,18 @@ export function Header({ theme, toggleTheme, onOpenSettings }: Props) {
             </span>
           </div>
           <p className="text-xs text-[var(--text-secondary)] hidden sm:block font-medium">
-            Universal Media Downloader • Instagram, YouTube & Pinterest
+            Instagram • YouTube • Spotify • Pinterest
           </p>
         </div>
       </div>
-      <div className="flex items-center space-x-1.5">
+      <div className="flex items-center space-x-2">
         <button
           onClick={onOpenSettings}
-          className="p-2 rounded-xl hover:bg-gray-200/70 dark:hover:bg-gray-800 transition-colors text-gray-600 dark:text-gray-300 cursor-pointer"
+          className="p-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] hover:bg-[var(--bg-input)] transition-colors text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
           title="Settings (Download Folder, Themes & Options)"
           aria-label="Settings"
         >
-          <Settings className="w-5 h-5" />
+          <Settings className="w-4 h-4" />
         </button>
         <ThemeToggle theme={theme} toggleTheme={toggleTheme} />
       </div>

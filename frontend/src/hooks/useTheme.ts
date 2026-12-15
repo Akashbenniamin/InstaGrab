@@ -1,36 +1,36 @@
 import { useState, useEffect, useCallback } from 'react';
 import { helperApi } from '../services/helperApi';
 
-export type Theme = 'system' | 'creators' | 'dark' | 'light' | 'cyberpunk' | 'sunset' | 'oled' | 'emerald';
+export type Theme = 'dark' | 'light';
 
-const VALID_THEMES: Theme[] = ['system', 'creators', 'dark', 'light', 'cyberpunk', 'sunset', 'oled', 'emerald'];
+function normalizeTheme(val: string | null | undefined): Theme {
+  if (val === 'light' || val === 'creators') return 'light';
+  return 'dark';
+}
 
 export function useTheme() {
   const [theme, setThemeState] = useState<Theme>(() => {
     try {
-      const saved = localStorage.getItem('insta_dl_theme') as Theme;
-      if (VALID_THEMES.includes(saved)) {
-        return saved;
-      }
+      const saved = localStorage.getItem('insta_dl_theme');
+      if (saved) return normalizeTheme(saved);
     } catch {}
-    return 'sunset'; // Sunset Amber default
+    return 'dark';
   });
 
-  // Synchronize with local helper daemon config (survives Brave wiping site data / localStorage)
+  // Synchronize with local helper daemon config
   useEffect(() => {
     let isMounted = true;
     helperApi.getConfig().then(cfg => {
-      if (!isMounted || !cfg) return;
-      if (cfg.theme && VALID_THEMES.includes(cfg.theme as Theme)) {
-        try {
-          const local = localStorage.getItem('insta_dl_theme');
-          if (!local || local !== cfg.theme) {
-            localStorage.setItem('insta_dl_theme', cfg.theme);
-            setThemeState(cfg.theme as Theme);
-          }
-        } catch {
-          setThemeState(cfg.theme as Theme);
+      if (!isMounted || !cfg || !cfg.theme) return;
+      const normalized = normalizeTheme(cfg.theme);
+      try {
+        const local = localStorage.getItem('insta_dl_theme');
+        if (!local || normalizeTheme(local) !== normalized) {
+          localStorage.setItem('insta_dl_theme', normalized);
+          setThemeState(normalized);
         }
+      } catch {
+        setThemeState(normalized);
       }
     }).catch(() => {});
 
@@ -40,12 +40,12 @@ export function useTheme() {
   }, []);
 
   const setTheme = useCallback((newTheme: Theme) => {
-    setThemeState(newTheme);
+    const normalized = normalizeTheme(newTheme);
+    setThemeState(normalized);
     try {
-      localStorage.setItem('insta_dl_theme', newTheme);
+      localStorage.setItem('insta_dl_theme', normalized);
     } catch {}
-    // Also persist to helper engine config on disk so Brave restarting won't lose it
-    helperApi.updateConfig({ theme: newTheme }).catch(() => {});
+    helperApi.updateConfig({ theme: normalized }).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -53,39 +53,13 @@ export function useTheme() {
       localStorage.setItem('insta_dl_theme', theme);
     } catch {}
 
-    const applyTheme = () => {
-      const classesToRemove = ['dark', 'light', 'creators', 'cyberpunk', 'sunset', 'oled', 'emerald'];
-      document.documentElement.classList.remove(...classesToRemove);
-
-      const isSystemDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-      const effectiveTheme = theme === 'system' ? (isSystemDark ? 'dark' : 'light') : theme;
-
-      if (effectiveTheme === 'light') {
-        document.documentElement.classList.add('light');
-      } else if (effectiveTheme === 'creators') {
-        document.documentElement.classList.add('creators');
-      } else {
-        // Apply dark base for tailwind dark: modifiers, plus the specific theme class
-        document.documentElement.classList.add('dark');
-        if (effectiveTheme !== 'dark') {
-          document.documentElement.classList.add(effectiveTheme);
-        }
-      }
-    };
-
-    applyTheme();
-
-    if (theme === 'system') {
-      const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
-      mediaQuery.addEventListener('change', applyTheme);
-      return () => mediaQuery.removeEventListener('change', applyTheme);
-    }
+    document.documentElement.classList.remove('dark', 'light', 'creators', 'cyberpunk', 'sunset', 'oled', 'emerald');
+    document.documentElement.classList.add(theme);
   }, [theme]);
 
   const toggleTheme = useCallback(() => {
-    // Quick toggle between light and sunset amber
     setThemeState(prev => {
-      const next: Theme = prev === 'light' ? 'sunset' : 'light';
+      const next: Theme = prev === 'light' ? 'dark' : 'light';
       try {
         localStorage.setItem('insta_dl_theme', next);
       } catch {}
@@ -96,4 +70,3 @@ export function useTheme() {
 
   return { theme, setTheme, toggleTheme };
 }
-
