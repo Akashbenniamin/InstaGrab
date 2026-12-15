@@ -3316,12 +3316,22 @@ class Downloader:
             target_tracks = all_tracks
             is_bulk = len(target_tracks) > 1
 
-        job_temp_dir = os.path.join(base_path, '.tmp', download_id)
+        job_temp_dir = os.path.join(self.config.get_download_path(), '.tmp', download_id)
         os.makedirs(job_temp_dir, exist_ok=True)
 
         ffmpeg_dir = get_ffmpeg_dir() or ensure_ffmpeg()
         audio_bitrate = '192' if quality == '192k' else ('128' if quality == '128k' else '320')
-        node_path = shutil.which('node')
+        node_path = shutil.which('node') or shutil.which('nodejs')
+        if not node_path and sys.platform == 'win32':
+            for candidate in [
+                r'C:\Program Files\nodejs\node.exe',
+                r'C:\Program Files (x86)\nodejs\node.exe',
+                os.path.join(os.environ.get('LOCALAPPDATA', ''), 'Programs', 'nodejs', 'node.exe'),
+                os.path.join(os.environ.get('APPDATA', ''), 'npm', 'node.exe'),
+            ]:
+                if os.path.exists(candidate):
+                    node_path = candidate
+                    break
 
         downloaded_files = []
         total_count = len(target_tracks)
@@ -3334,6 +3344,7 @@ class Downloader:
 
                 t_title = tr.get('title') or f"Track {i + 1}"
                 t_artist = tr.get('artist') or 'Spotify'
+                expected_dur = int(tr.get('duration') or 0)
                 full_label = f"{t_artist} - {t_title}" if t_artist else t_title
                 safe_name = re.sub(r'[<>:"/\\|?*]', '_', full_label)
                 safe_name = re.sub(r'[\x00-\x1f]', '', safe_name).strip()[:95] or f"Spotify_Track_{i + 1}"
@@ -3382,10 +3393,12 @@ class Downloader:
                     'no_warnings': True,
                     'nocheckcertificate': True,
                     'noplaylist': True,
-                    'socket_timeout': 20,
+                    'socket_timeout': 25,
                     'retries': 5,
+                    'fragment_retries': 5,
+                    'http_chunk_size': 10485760,
+                    'source_address': '0.0.0.0',
                     'progress_hooks': [track_hook],
-                    'extractor_args': {'youtube': {'player_client': ['ios', 'android', 'web']}},
                     'postprocessors': [{
                         'key': 'FFmpegExtractAudio',
                         'preferredcodec': 'mp3',
@@ -3402,18 +3415,64 @@ class Downloader:
                 if node_path:
                     ydl_opts['js_runtimes'] = {'node': {'path': node_path}}
 
-                track_ok = False
-                search_query = f"ytsearch1:{t_artist} - {t_title} official audio"
-                try:
-                    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                        ydl.extract_info(search_query, download=True)
-                    if os.path.exists(final_mp3) and os.path.getsize(final_mp3) > 0:
-                        track_ok = True
-                except Exception:
-                    track_ok = False
+                def _pick_best_yt_match(entries):
+                    valid = []
+                    for idx_e, ent in enumerate(entries or []):
+                        if not ent:
+                            continue
+                        e_url = ent.get('webpage_url') or ent.get('url')
+                        if not e_url:
+                            continue
+                        if '/shorts/' in e_url:
+                            continue
+                        e_dur = float(ent.get('duration') or 0)
+                        e_title = (ent.get('title') or '').lower()
+                        # Skip short teasers/snippets if Spotify track is a full song
+                        if expected_dur >= 60 and e_dur > 0 and e_dur < max(45, expected_dur * 0.55):
+                            continue
+                        # Score by duration closeness + slight preference for earlier search rank & official audio
+                        dur_diff = abs(e_dur - expected_dur) if (expected_dur > 0 and e_dur > 0) else 30.0
+                        penalty = idx_e * 8.0
+                        if any(bad in e_title for bad in ['teaser', 'trailer', 'preview', 'snippet', '1 hour', 'loop']):
+                            penalty += 120.0
+                        if 'official audio' in e_title or 'topic' in (ent.get('uploader') or '').lower():
+                            penalty -= 10.0
+                        valid.append((dur_diff + penalty, e_url))
+                    valid.sort(key=lambda x: x[0])
+                    return valid[0][1] if valid else None
 
-                # Fallback to Spotify's direct preview MP3 stream if YouTube search fails
-                if not track_ok and tr.get('preview_url'):
+                track_ok = False
+                search_queries = [
+                    f"ytsearch5:{t_artist} - {t_title} official audio",
+                    f"ytsearch5:{t_artist} {t_title}",
+                ]
+                for sq in search_queries:
+                    try:
+                        search_opts = {
+                            'quiet': True,
+                            'no_warnings': True,
+                            'nocheckcertificate': True,
+                            'extract_flat': True,
+                            'source_address': '0.0.0.0',
+                        }
+                        if node_path:
+                            search_opts['js_runtimes'] = {'node': {'path': node_path}}
+                        with yt_dlp.YoutubeDL(search_opts) as s_ydl:
+                            s_res = s_ydl.extract_info(sq, download=False)
+                        best_url = _pick_best_yt_match((s_res or {}).get('entries'))
+                        if not best_url:
+                            continue
+                        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                            ydl.download([best_url])
+                        if os.path.exists(final_mp3) and os.path.getsize(final_mp3) > 10240:
+                            track_ok = True
+                            break
+                    except Exception as yt_err:
+                        logging.warning(f"Spotify YouTube match attempt failed ({sq}): {yt_err}")
+                        track_ok = False
+
+                # Only fall back to Spotify's 30s preview if the track itself is <= 45s (e.g. an interlude)
+                if not track_ok and tr.get('preview_url') and (expected_dur == 0 or expected_dur <= 45):
                     try:
                         req_p = urllib.request.Request(tr['preview_url'], headers={'User-Agent': 'Mozilla/5.0'})
                         with urllib.request.urlopen(req_p, timeout=15) as r_p:
@@ -3428,7 +3487,7 @@ class Downloader:
                     downloaded_files.append(final_mp3)
 
             if not downloaded_files:
-                raise Exception("Could not download audio stream for this Spotify track.")
+                raise Exception("Could not download the full audio track from YouTube. Please try again.")
 
             if len(downloaded_files) > 1 and as_zip:
                 self.progress_store.update(download_id, state='processing', progress=95.0, speed='Packaging Spotify playlist ZIP...')
