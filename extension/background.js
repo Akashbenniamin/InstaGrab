@@ -58,10 +58,13 @@ async function checkHealth() {
 // Sanitize filename for Chrome download API
 function sanitizeFilename(name) {
   if (!name) return 'media_download.mp4';
-  return name
+  const cleaned = name
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFE00-\uFE0F\uFEFF\u00AD]/g, '')
+    .replace(/\p{Extended_Pictographic}/gu, '')
     .replace(/[<>:"/\\|?*\uff1f\u29f8\u2044\x00-\x1f]/g, '_')
     .replace(/\s+/g, ' ')
-    .trim();
+    .replace(/^[.\s]+|[.\s]+$/g, '');
+  return cleaned || 'media_download.mp4';
 }
 
 // Helper: Trigger native browser download with full error reporting and state verification

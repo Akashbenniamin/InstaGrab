@@ -225,13 +225,60 @@ class Downloader:
         return f"{m:02d}m{s:02d}s"
 
     @staticmethod
+    def _strip_unsafe_filename_chars(text: str) -> str:
+        """Removes emojis, zero-width/variation-selector chars, and Windows/Chrome-unsafe symbols."""
+        import unicodedata
+        if not text:
+            return ''
+        text = text.replace('\u2019', "'").replace('\u2018', "'").replace('\u201c', '"').replace('\u201d', '"')
+        text = text.replace('\u2013', '-').replace('\u2014', '-')
+        out = []
+        for ch in text:
+            if ch in '<>:"/\\|?*':
+                out.append(' ')
+                continue
+            cp = ord(ch)
+            if (0xFE00 <= cp <= 0xFE0F) or (0xE0100 <= cp <= 0xE01EF) or (0x200B <= cp <= 0x200F) or (0x202A <= cp <= 0x202E) or (0x2060 <= cp <= 0x206F) or cp in (0xFEFF, 0x00AD, 0x20E3):
+                continue
+            cat = unicodedata.category(ch)
+            # Strip control (C*), Other/modifier symbols like emojis (So, Sk)
+            if cat[0] == 'C' or cat in ('So', 'Sk'):
+                continue
+            out.append(ch)
+        return re.sub(r'\s+', ' ', ''.join(out)).strip()
+
+    @staticmethod
+    def _pick_instagram_uploader(info: dict = None, ig_author: str = '') -> str:
+        """Picks the human-readable Instagram @handle instead of numeric uploader_id."""
+        candidates = []
+        if ig_author:
+            candidates.append(ig_author)
+        if isinstance(info, dict):
+            for key in ('channel', 'uploader', 'uploader_id'):
+                val = info.get(key)
+                if val:
+                    candidates.append(str(val))
+        generic = {'', 'instagram creator', 'instagram', 'unknown', 'none'}
+        for cand in candidates:
+            c = cand.strip().lstrip('@')
+            if c.lower() in generic:
+                continue
+            if not c.isdigit():
+                return c
+        for cand in candidates:
+            c = cand.strip().lstrip('@')
+            if c and c.lower() not in generic:
+                return c
+        return ''
+
+    @staticmethod
     def _build_instagram_filename(caption: str = '', uploader: str = '', quality_tag: str = '', fallback_name: str = 'Instagram Video') -> str:
         """Builds a descriptive Instagram filename: '<first words of caption> - @account #tags [quality]'."""
         raw_uploader = (uploader or '').strip().lstrip('@')
         if raw_uploader.lower() in ('', 'instagram creator', 'instagram', 'unknown', 'none'):
             account_tag = ''
         else:
-            clean_uploader = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '', raw_uploader)
+            clean_uploader = Downloader._strip_unsafe_filename_chars(raw_uploader)
             clean_uploader = re.sub(r'\s+', '_', clean_uploader).strip('.')
             account_tag = f"@{clean_uploader}" if clean_uploader else ''
 
@@ -253,14 +300,13 @@ class Downloader:
         # Extract first ~6 non-hashtag, non-URL words
         cleaned_text = re.sub(r'https?://\S+', ' ', raw_cap)
         cleaned_text = re.sub(r'#[A-Za-z0-9_]+', ' ', cleaned_text)
-        cleaned_text = re.sub(r'[<>:"/\\|?*\x00-\x1f]', ' ', cleaned_text)
-        cleaned_text = re.sub(r'\s+', ' ', cleaned_text).strip()
+        cleaned_text = Downloader._strip_unsafe_filename_chars(cleaned_text)
 
         words = []
         for tok in cleaned_text.split(' '):
-            tok_stripped = tok.strip('.,!?;:()[]{}"\'-–—•·…')
+            tok_stripped = tok.strip(".,!?;:()[]{}\"'_-")
             if tok_stripped and any(ch.isalnum() for ch in tok_stripped):
-                words.append(tok_stripped if tok.startswith('@') is False else tok.strip('.,!?;:()[]{}"\'-–—•·…'))
+                words.append(tok.strip(".,!?;:()[]{}\"'-") if tok.startswith('@') else tok_stripped)
             if len(words) >= 6:
                 break
 
@@ -279,8 +325,7 @@ class Downloader:
 
         tags_str = ' '.join(top_hashtags)
         base = f"{core} {tags_str}".strip() if tags_str else core
-        base = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '', base)
-        base = re.sub(r'\s+', ' ', base).strip(' .')
+        base = Downloader._strip_unsafe_filename_chars(base).strip(' .')
         if not base:
             base = fallback_name or 'Instagram Video'
 
@@ -1094,7 +1139,7 @@ class Downloader:
                     raw_title = info.get('title') or 'album'
                     if platform == 'instagram':
                         ig_cap = info.get('description') or ig_caption or raw_title
-                        ig_up = info.get('uploader_id') or info.get('uploader') or info.get('channel') or ig_author or ''
+                        ig_up = self._pick_instagram_uploader(info, ig_author or '')
                         safe_title = self._build_instagram_filename(ig_cap, ig_up, fallback_name='Instagram Album')
                     else:
                         safe_title = re.sub(r'[<>:"/\\|?*]', '_', raw_title)[:60].strip() or 'album'
@@ -1165,7 +1210,7 @@ class Downloader:
                     if platform == 'instagram':
                         _, file_ext = os.path.splitext(desired_filename)
                         ig_cap = (info.get('description') if isinstance(info, dict) else '') or ig_caption or (info.get('title') if isinstance(info, dict) else '') or ''
-                        ig_up = (info.get('uploader_id') or info.get('uploader') or info.get('channel') if isinstance(info, dict) else '') or ig_author or ''
+                        ig_up = self._pick_instagram_uploader(info if isinstance(info, dict) else None, ig_author or '')
                         q_tag = self._instagram_quality_tag(info if isinstance(info, dict) else None, format_type, quality)
                         desired_filename = self._build_instagram_filename(
                             ig_cap,
@@ -1306,7 +1351,7 @@ class Downloader:
                                 desired_filename = os.path.basename(filepath)
                                 _, file_ext = os.path.splitext(desired_filename)
                                 ig_cap = (info.get('description') if isinstance(info, dict) else '') or ig_caption or (info.get('title') if isinstance(info, dict) else '') or ''
-                                ig_up = (info.get('uploader_id') or info.get('uploader') or info.get('channel') if isinstance(info, dict) else '') or ig_author or ''
+                                ig_up = self._pick_instagram_uploader(info if isinstance(info, dict) else None, ig_author or '')
                                 q_tag = self._instagram_quality_tag(info if isinstance(info, dict) else None, format_type, quality)
                                 desired_filename = self._build_instagram_filename(
                                     ig_cap,
