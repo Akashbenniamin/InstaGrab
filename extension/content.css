@@ -710,12 +710,18 @@ div.showcase__item:hover .instagrab-card-bar {
 }
 
 .instagrab-card-pill svg {
+  position: static !important;
+  inset: auto !important;
+  transform: none !important;
+  margin: 0 !important;
+  display: block !important;
   width: 12px !important;
   height: 12px !important;
   stroke: #ffffff !important;
   stroke-width: 2.5 !important;
   fill: none !important;
   flex-shrink: 0 !important;
+  pointer-events: none !important;
 }
 
 .instagrab-card-pill.instagrab-loading {
@@ -733,12 +739,18 @@ div.showcase__item:hover .instagrab-card-bar {
 
 /* Compact Flaticon Grid Mini Buttons (prevent clipping in small icon tiles) */
 .instagrab-flaticon-mini-btn {
+  position: relative !important;
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
   width: 26px !important;
   height: 26px !important;
+  min-width: 26px !important;
+  min-height: 26px !important;
   padding: 0 !important;
+  margin: 0 !important;
+  line-height: 1 !important;
+  overflow: hidden !important;
   border-radius: 7px !important;
   background: #4f46e5 !important;
   color: #ffffff !important;
@@ -758,11 +770,18 @@ div.showcase__item:hover .instagrab-card-bar {
 }
 
 .instagrab-flaticon-mini-btn svg {
+  position: static !important;
+  inset: auto !important;
+  transform: none !important;
+  margin: 0 !important;
+  display: block !important;
   width: 13px !important;
   height: 13px !important;
   stroke: #ffffff !important;
   stroke-width: 2.4 !important;
   fill: none !important;
+  flex-shrink: 0 !important;
+  pointer-events: none !important;
 }
 
 .instagrab-flaticon-mini-btn.instagrab-loading {
