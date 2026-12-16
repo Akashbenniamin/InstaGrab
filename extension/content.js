@@ -2510,27 +2510,38 @@
   // Enables 1-click "Copy Image" as transparent PNG to clipboard on Canva's background remover tool,
   // without needing to download files to disk or battle non-copyable overlays.
 
-  function extractCanvaCutout(container) {
-    if (!container) return null;
+  function extractCanvaCutoutCandidates(container) {
+    const roots = [];
+    if (container && container !== document.body) roots.push(container);
+    roots.push(document.body);
 
-    // 1. Check for canvas elements (often used for background removal renderers)
-    const canvases = Array.from(container.querySelectorAll('canvas')).filter(c => c.width > 50 && c.height > 50);
-    if (canvases.length > 0) {
+    const candidates = [];
+    const seen = new Set();
+
+    for (const root of roots) {
+      // 1. Check for canvas elements
+      const canvases = Array.from(root.querySelectorAll('canvas')).filter(c => {
+        const rect = c.getBoundingClientRect();
+        return (c.width > 50 && c.height > 50) && (rect.width > 50 && rect.height > 50);
+      });
       canvases.sort((a, b) => (b.width * b.height) - (a.width * a.height));
-      return { type: 'canvas', element: canvases[0] };
-    }
+      for (const c of canvases) {
+        if (!seen.has(c)) {
+          seen.add(c);
+          candidates.push({ type: 'canvas', element: c });
+        }
+      }
 
-    // 2. Check for img elements
-    const imgs = Array.from(container.querySelectorAll('img')).filter(img => {
-      const src = img.currentSrc || img.src || '';
-      if (!src) return false;
-      if (src.includes('logo') || src.includes('avatar') || src.includes('icon') || src.includes('brand')) return false;
-      const w = img.naturalWidth || img.clientWidth || img.width || 0;
-      const h = img.naturalHeight || img.clientHeight || img.height || 0;
-      return (w > 100 && h > 100) || src.startsWith('blob:') || src.startsWith('data:');
-    });
-
-    if (imgs.length > 0) {
+      // 2. Check for img elements
+      const imgs = Array.from(root.querySelectorAll('img')).filter(img => {
+        const src = img.currentSrc || img.src || '';
+        if (!src || src.startsWith('data:image/svg')) return false;
+        if (src.includes('logo') || src.includes('avatar') || src.includes('icon') || src.includes('brand') || src.includes('checker')) return false;
+        const rect = img.getBoundingClientRect();
+        const w = img.naturalWidth || rect.width || img.width || 0;
+        const h = img.naturalHeight || rect.height || img.height || 0;
+        return (w > 80 && h > 80) || src.startsWith('blob:') || src.startsWith('data:');
+      });
       imgs.sort((a, b) => {
         const aBlob = (a.src || '').startsWith('blob:') || (a.src || '').startsWith('data:');
         const bBlob = (b.src || '').startsWith('blob:') || (b.src || '').startsWith('data:');
@@ -2540,25 +2551,119 @@
         const bArea = (b.naturalWidth || b.width || 0) * (b.naturalHeight || b.height || 0);
         return bArea - aArea;
       });
-      return { type: 'img', element: imgs[0], url: imgs[0].currentSrc || imgs[0].src };
-    }
+      for (const img of imgs) {
+        if (!seen.has(img)) {
+          seen.add(img);
+          candidates.push({ type: 'img', element: img, url: img.currentSrc || img.src });
+        }
+      }
 
-    // 3. Check for background-image
-    const bgEls = Array.from(container.querySelectorAll('div, section, span')).filter(el => {
-      const bg = window.getComputedStyle(el).backgroundImage;
-      return bg && bg.startsWith('url(') && !bg.includes('logo') && !bg.includes('icon');
-    });
-    if (bgEls.length > 0) {
-      const match = window.getComputedStyle(bgEls[0]).backgroundImage.match(/url\(['"]?(.*?)['"]?\)/);
-      if (match && match[1]) {
-        return { type: 'bg', element: bgEls[0], url: match[1] };
+      // 3. Check for background-image
+      const bgEls = Array.from(root.querySelectorAll('div, section, span')).filter(el => {
+        const rect = el.getBoundingClientRect();
+        if (rect.width < 80 || rect.height < 80) return false;
+        const bg = window.getComputedStyle(el).backgroundImage;
+        return bg && bg.startsWith('url(') && !bg.includes('logo') && !bg.includes('icon') && !bg.includes('data:image/svg');
+      });
+      for (const el of bgEls) {
+        const match = window.getComputedStyle(el).backgroundImage.match(/url\(['"]?(.*?)['"]?\)/);
+        if (match && match[1] && !seen.has(el)) {
+          seen.add(el);
+          candidates.push({ type: 'bg', element: el, url: match[1] });
+        }
+      }
+
+      // 4. Check for <a> or download link
+      const dlLinks = Array.from(root.querySelectorAll('a[download], a[href^="blob:"], a[href^="data:"]'));
+      for (const link of dlLinks) {
+        if (link.href && !seen.has(link)) {
+          seen.add(link);
+          candidates.push({ type: 'link', element: link, url: link.href });
+        }
       }
     }
 
-    // 4. Check for <a> or download link
-    const dlLinks = Array.from(container.querySelectorAll('a[download], a[href^="blob:"], a[href^="data:"]'));
-    if (dlLinks.length > 0 && dlLinks[0].href) {
-      return { type: 'link', element: dlLinks[0], url: dlLinks[0].href };
+    return candidates;
+  }
+
+  function extractCanvaCutout(container) {
+    const candidates = extractCanvaCutoutCandidates(container);
+    return candidates.length > 0 ? candidates[0] : null;
+  }
+
+  async function resolveCandidateToPngBlob(candidate) {
+    if (!candidate) return null;
+    let pngBlob = null;
+
+    // 1. Try canvas.toBlob()
+    if (candidate.type === 'canvas' && candidate.element) {
+      try {
+        pngBlob = await new Promise((resolve) => {
+          candidate.element.toBlob(resolve, 'image/png');
+        });
+        if (pngBlob && pngBlob.size > 200) return pngBlob;
+        pngBlob = null;
+      } catch (_) {}
+    }
+
+    // 2. Directly fetch blob: or data: URL without canvas tainting
+    const targetUrl = candidate.url || (candidate.element && (candidate.element.currentSrc || candidate.element.src));
+    if (!pngBlob && targetUrl && (targetUrl.startsWith('blob:') || targetUrl.startsWith('data:'))) {
+      try {
+        const res = await fetch(targetUrl);
+        const rawBlob = await res.blob();
+        if (rawBlob.type === 'image/png' && rawBlob.size > 200) {
+          return rawBlob;
+        }
+        if (rawBlob.size > 200) {
+          const bmp = await createImageBitmap(rawBlob);
+          const off = document.createElement('canvas');
+          off.width = bmp.width;
+          off.height = bmp.height;
+          const ctx = off.getContext('2d');
+          ctx.drawImage(bmp, 0, 0);
+          pngBlob = await new Promise((resolve) => off.toBlob(resolve, 'image/png'));
+          if (pngBlob && pngBlob.size > 200) return pngBlob;
+          pngBlob = null;
+        }
+      } catch (_) {}
+    }
+
+    // 3. If http(s): URL, fetch via background worker to bypass CORS entirely
+    if (!pngBlob && targetUrl && targetUrl.startsWith('http')) {
+      try {
+        const dataUrl = await new Promise((resolve, reject) => {
+          chrome.runtime.sendMessage({ action: 'fetchPngDataUrl', url: targetUrl }, (res) => {
+            if (chrome.runtime.lastError || !res || !res.success || !res.dataUrl) {
+              reject(new Error((res && res.error) || 'Failed to fetch image'));
+            } else {
+              resolve(res.dataUrl);
+            }
+          });
+        });
+        const res = await fetch(dataUrl);
+        pngBlob = await res.blob();
+        if (pngBlob && pngBlob.size > 200) return pngBlob;
+        pngBlob = null;
+      } catch (_) {}
+    }
+
+    // 4. Fallback: Draw to offscreen canvas if image is complete and same-origin/safe
+    if (!pngBlob && candidate.type === 'img' && candidate.element) {
+      const img = candidate.element;
+      if (img.complete && (img.naturalWidth || img.width)) {
+        try {
+          const off = document.createElement('canvas');
+          const w = img.naturalWidth || img.width || 800;
+          const h = img.naturalHeight || img.height || 800;
+          off.width = w;
+          off.height = h;
+          const ctx = off.getContext('2d');
+          ctx.drawImage(img, 0, 0, w, h);
+          pngBlob = await new Promise((resolve) => off.toBlob(resolve, 'image/png'));
+          if (pngBlob && pngBlob.size > 200) return pngBlob;
+        } catch (_) {}
+      }
     }
 
     return null;
@@ -2595,87 +2700,51 @@
       });
 
       let pngBlob = null;
-
-      // 1. Try canvas.toBlob()
-      if (cutoutInfo && cutoutInfo.type === 'canvas' && cutoutInfo.element) {
-        try {
-          pngBlob = await new Promise((resolve) => {
-            cutoutInfo.element.toBlob(resolve, 'image/png');
-          });
-        } catch (_) {}
-      }
-
-      // 2. Directly fetch blob: or data: URL without canvas tainting
-      let targetUrl = (cutoutInfo && cutoutInfo.url) || (cutoutInfo && cutoutInfo.element && (cutoutInfo.element.currentSrc || cutoutInfo.element.src));
-      if (!pngBlob && targetUrl && (targetUrl.startsWith('blob:') || targetUrl.startsWith('data:'))) {
-        try {
-          const res = await fetch(targetUrl);
-          const rawBlob = await res.blob();
-          if (rawBlob.type === 'image/png') {
-            pngBlob = rawBlob;
-          } else {
-            const bmp = await createImageBitmap(rawBlob);
-            const off = document.createElement('canvas');
-            off.width = bmp.width;
-            off.height = bmp.height;
-            const ctx = off.getContext('2d');
-            ctx.drawImage(bmp, 0, 0);
-            pngBlob = await new Promise((resolve) => off.toBlob(resolve, 'image/png'));
-          }
-        } catch (_) {}
-      }
-
-      // 3. If http(s): URL, fetch via background worker to bypass CORS entirely
-      if (!pngBlob && targetUrl && targetUrl.startsWith('http')) {
-        try {
-          const dataUrl = await new Promise((resolve, reject) => {
-            chrome.runtime.sendMessage({ action: 'fetchPngDataUrl', url: targetUrl }, (res) => {
-              if (chrome.runtime.lastError || !res || !res.success || !res.dataUrl) {
-                reject(new Error((res && res.error) || 'Failed to fetch image'));
-              } else {
-                resolve(res.dataUrl);
-              }
-            });
-          });
-          const res = await fetch(dataUrl);
-          pngBlob = await res.blob();
-        } catch (_) {}
-      }
-
-      // 4. Fallback: Draw to offscreen canvas only if image is complete and same-origin/safe
-      if (!pngBlob && cutoutInfo && cutoutInfo.type === 'img' && cutoutInfo.element) {
-        const img = cutoutInfo.element;
-        if (img.complete && (img.naturalWidth || img.width)) {
-          try {
-            const off = document.createElement('canvas');
-            const w = img.naturalWidth || img.width || 800;
-            const h = img.naturalHeight || img.height || 800;
-            off.width = w;
-            off.height = h;
-            const ctx = off.getContext('2d');
-            ctx.drawImage(img, 0, 0, w, h);
-            pngBlob = await new Promise((resolve) => off.toBlob(resolve, 'image/png'));
-          } catch (_) {}
+      const modalRoot = (dlBtn && (dlBtn.closest('[role="dialog"]') || dlBtn.closest('div[class*="modal" i]') || dlBtn.closest('section'))) || document.body;
+      const candidates = [];
+      if (cutoutInfo) candidates.push(cutoutInfo);
+      for (const c of extractCanvaCutoutCandidates(modalRoot)) {
+        if (!cutoutInfo || c.element !== cutoutInfo.element) {
+          candidates.push(c);
         }
       }
 
-      // 4. Fallback: If dlBtn exists, listen for Canva's programmatic anchor click
+      for (const cand of candidates) {
+        pngBlob = await resolveCandidateToPngBlob(cand);
+        if (pngBlob) break;
+      }
+
+      // Final fallback: If dlBtn exists, intercept Canva's async programmatic anchor click (wait up to 2.5s)
       if (!pngBlob && dlBtn) {
-        let capturedUrl = null;
-        const origClick = HTMLAnchorElement.prototype.click;
-        HTMLAnchorElement.prototype.click = function () {
-          if (this.href && (this.href.startsWith('blob:') || this.href.startsWith('data:') || this.href.includes('.png'))) {
-            capturedUrl = this.href;
+        const capturedUrl = await new Promise((resolve) => {
+          let done = false;
+          const origClick = HTMLAnchorElement.prototype.click;
+          const finish = (url) => {
+            if (done) return;
+            done = true;
+            HTMLAnchorElement.prototype.click = origClick;
+            resolve(url || null);
+          };
+          HTMLAnchorElement.prototype.click = function () {
+            if (this.href && (this.href.startsWith('blob:') || this.href.startsWith('data:') || this.href.includes('.png'))) {
+              finish(this.href);
+              return;
+            }
+            return origClick.apply(this, arguments);
+          };
+          setTimeout(() => finish(null), 2500);
+          try {
+            dlBtn.click();
+          } catch (_) {
+            finish(null);
           }
-        };
-        try {
-          dlBtn.click();
-        } catch (e) {}
-        HTMLAnchorElement.prototype.click = origClick;
+        });
 
         if (capturedUrl) {
-          const res = await fetch(capturedUrl);
-          pngBlob = await res.blob();
+          try {
+            const res = await fetch(capturedUrl);
+            pngBlob = await res.blob();
+          } catch (_) {}
         }
       }
 
