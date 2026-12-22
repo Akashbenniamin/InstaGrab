@@ -667,12 +667,20 @@ class Downloader:
             cmd.extend(['-vn', '-acodec', 'libmp3lame', '-q:a', '2'])
         else:
             cmd.extend([
+                '-vf', 'setsar=1,setpts=PTS-STARTPTS',
+                '-af', 'asetpts=PTS-STARTPTS,aresample=async=1',
                 '-c:v', 'libx264',
                 '-preset', 'veryfast',
-                '-crf', '20',
+                '-crf', '17',
+                '-g', '60',
+                '-keyint_min', '60',
+                '-bf', '0',
                 '-pix_fmt', 'yuv420p',
+                '-fps_mode', 'cfr',
                 '-c:a', 'aac',
                 '-b:a', '192k',
+                '-ar', '48000',
+                '-avoid_negative_ts', 'make_zero',
                 '-movflags', '+faststart',
             ])
 
