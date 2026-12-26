@@ -273,7 +273,7 @@ class Downloader:
 
     @staticmethod
     def _build_instagram_filename(caption: str = '', uploader: str = '', quality_tag: str = '', fallback_name: str = 'Instagram Video') -> str:
-        """Builds a descriptive Instagram filename: '<first words of caption> - @account #tags [quality]'."""
+        """Builds a descriptive Instagram filename using the full caption, @account, and hashtags within Windows/Chrome path limits."""
         raw_uploader = (uploader or '').strip().lstrip('@')
         if raw_uploader.lower() in ('', 'instagram creator', 'instagram', 'unknown', 'none'):
             account_tag = ''
@@ -286,18 +286,16 @@ class Downloader:
         if re.match(r'^Video by\s+\S+', raw_cap, re.IGNORECASE) or raw_cap.lower() in ('instagram post', 'instagram video'):
             raw_cap = ''
 
-        # Extract up to 4 unique hashtags preserving order
+        # Extract all unique hashtags preserving order
         seen_tags = set()
-        top_hashtags = []
+        all_hashtags = []
         for tag in re.findall(r'#[A-Za-z0-9_]+', raw_cap):
             low = tag.lower()
             if low not in seen_tags:
                 seen_tags.add(low)
-                top_hashtags.append(tag)
-            if len(top_hashtags) >= 4:
-                break
+                all_hashtags.append(tag)
 
-        # Extract first ~6 non-hashtag, non-URL words
+        # Extract all non-hashtag, non-URL words from the caption
         cleaned_text = re.sub(r'https?://\S+', ' ', raw_cap)
         cleaned_text = re.sub(r'#[A-Za-z0-9_]+', ' ', cleaned_text)
         cleaned_text = Downloader._strip_unsafe_filename_chars(cleaned_text)
@@ -307,31 +305,50 @@ class Downloader:
             tok_stripped = tok.strip(".,!?;:()[]{}\"'_-")
             if tok_stripped and any(ch.isalnum() for ch in tok_stripped):
                 words.append(tok.strip(".,!?;:()[]{}\"'-") if tok.startswith('@') else tok_stripped)
-            if len(words) >= 6:
-                break
 
-        caption_snippet = ' '.join(words).strip()
-        if len(caption_snippet) > 65:
-            caption_snippet = caption_snippet[:65].rsplit(' ', 1)[0].strip() or caption_snippet[:65].strip()
+        full_caption = ' '.join(words).strip()
+        tags_str = ' '.join(all_hashtags)
 
-        if caption_snippet and account_tag:
-            core = f"{caption_snippet} - {account_tag}"
-        elif caption_snippet:
-            core = caption_snippet
-        elif account_tag:
-            core = account_tag
-        else:
-            core = fallback_name or 'Instagram Video'
+        # Safe Windows/Chrome base cap (leaves room for ' [1920p] (1).mp4' + '.handoff/dl_xxx/' under 260-char MAX_PATH)
+        MAX_BASE = 185
 
-        tags_str = ' '.join(top_hashtags)
-        base = f"{core} {tags_str}".strip() if tags_str else core
-        base = Downloader._strip_unsafe_filename_chars(base).strip(' .')
+        def _assemble(cap_text: str, acct: str, tags: str) -> str:
+            if cap_text and acct:
+                c = f"{cap_text} - {acct}"
+            elif cap_text:
+                c = cap_text
+            elif acct:
+                c = acct
+            else:
+                c = fallback_name or 'Instagram Video'
+            b = f"{c} {tags}".strip() if tags else c
+            return Downloader._strip_unsafe_filename_chars(b).strip(' .')
+
+        base = _assemble(full_caption, account_tag, tags_str)
         if not base:
             base = fallback_name or 'Instagram Video'
 
-        if len(base) > 130:
-            cut = base[:130].rsplit(' ', 1)[0].strip(' .-')
-            base = cut if len(cut) >= 40 else base[:130].strip(' .-')
+        if len(base) > MAX_BASE:
+            # Keep hashtags intact up to 65 chars (or more if caption is short) so both caption & tags survive
+            if tags_str and len(tags_str) > 65 and full_caption:
+                kept_tags = []
+                for t in all_hashtags:
+                    cand_tags = ' '.join(kept_tags + [t])
+                    if len(cand_tags) > 65:
+                        break
+                    kept_tags.append(t)
+                tags_str = ' '.join(kept_tags)
+
+            overhead = len(_assemble('', account_tag, tags_str)) + (3 if account_tag else 1)
+            cap_budget = max(30, MAX_BASE - overhead)
+            if len(full_caption) > cap_budget:
+                cut = full_caption[:cap_budget].rsplit(' ', 1)[0].strip(' .-')
+                full_caption = cut if len(cut) >= 20 else full_caption[:cap_budget].strip(' .-')
+
+            base = _assemble(full_caption, account_tag, tags_str)
+            if len(base) > MAX_BASE:
+                cut = base[:MAX_BASE].rsplit(' ', 1)[0].strip(' .-')
+                base = cut if len(cut) >= 40 else base[:MAX_BASE].strip(' .-')
 
         q_tag = (quality_tag or '').strip()
         return f"{base} {q_tag}".strip() if q_tag else base

@@ -359,7 +359,7 @@
       console.warn('[InstaGrab] extractInstagramMetadata error:', e);
     }
     return {
-      ig_caption: ig_caption.slice(0, 500),
+      ig_caption: ig_caption.slice(0, 1500),
       ig_author: ig_author.slice(0, 80)
     };
   }
