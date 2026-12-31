@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "InstaGrab - 1-Click Media Downloader",
-  "version": "1.5.25",
+  "version": "1.5.27",
   "description": "Download or copy Instagram, YouTube, Spotify, Pinterest, Magnific, Flaticon, Canva, Envato, and Epidemic Sound directly to your browser/clipboard.",
   "permissions": [
     "storage",
@@ -75,6 +75,10 @@
         "*://*.flaticon.com/*",
         "*://flaticon.com/*",
         "*://*.spotify.com/*",
+        "*://*.suno.com/*",
+        "*://suno.com/*",
+        "*://*.suno.ai/*",
+        "*://suno.ai/*",
         "*://akashbenniamin.github.io/*",
         "*://localhost/*",
         "*://127.0.0.1/*"

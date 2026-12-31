@@ -222,6 +222,11 @@ function normalizeMediaUrl(rawUrl) {
         return `https://open.spotify.com/${spMatch[1]}/${spMatch[2]}`;
       }
     }
+
+    // 7. Suno AI
+    if (u.hostname.includes('suno.com') || u.hostname.includes('suno.ai')) {
+      return u.href;
+    }
   } catch {}
   return rawUrl;
 }
@@ -386,7 +391,9 @@ async function startDownload(url, formatType, quality, tabId = null, options = {
     url.includes('audiojungle.net') ||
     url.includes('envatousercontent.com') ||
     url.includes('epidemicsound.com') ||
-    url.includes('spotify.com')
+    url.includes('spotify.com') ||
+    url.includes('suno.com') ||
+    url.includes('suno.ai')
   );
   if (isAudioPlatform) {
     formatType = 'audio';

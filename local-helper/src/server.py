@@ -3,6 +3,7 @@ import subprocess
 import ctypes
 from ctypes import wintypes
 import re
+import threading
 from flask import Flask, request, jsonify, make_response, send_file
 from flask_cors import CORS
 from functools import wraps
@@ -130,7 +131,7 @@ def create_app(config, downloader, token_manager):
             return '', 204
         return jsonify({
             'status': 'ok',
-            'version': '1.5.25',
+            'version': '1.5.27',
             'downloadPath': config.get_download_path(),
             'ytdlpVersion': 'unknown',
             'paired': len(token_manager.tokens) > 0,
@@ -595,8 +596,16 @@ def create_app(config, downloader, token_manager):
         download_path = config.get_download_path()
         handoff_dir = os.path.join(download_path, '.handoff', handoff_id)
         if os.path.isdir(handoff_dir):
-            import shutil
-            shutil.rmtree(handoff_dir, ignore_errors=True)
+            # The browser may still hold the file for a moment, Windows then refuses to delete it: try again for 10 minutes
+            def remove_later():
+                import shutil
+                import time
+                for _ in range(300):
+                    shutil.rmtree(handoff_dir, ignore_errors=True)
+                    if not os.path.exists(handoff_dir):
+                        return
+                    time.sleep(2)
+            threading.Thread(target=remove_later, daemon=True).start()
         return jsonify({'cleaned': True})
 
     return app

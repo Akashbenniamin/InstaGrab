@@ -134,6 +134,15 @@ def validate_media_url(url: str) -> tuple[bool, str, str]:
             return True, "", "epidemic"
         return False, "Invalid Epidemic Sound URL. Please provide a link to a specific Epidemic Sound Music or Sound Effect track.", "epidemic"
 
+    # 5B. Suno AI Music validation (suno.com, suno.ai, cdn*.suno.ai, audiopipe.suno.ai)
+    if any(d in netloc for d in ['suno.ai', 'suno.com']):
+        path_clean = parsed.path.rstrip('/')
+        if re.search(r'\.(?:mp3|m4a|wav|aac|ogg)(?:\?.*)?$', url, re.IGNORECASE) or 'audiopipe.suno.ai' in netloc:
+            return True, "", "suno"
+        if re.search(r'/song/[0-9a-f-]{8,}', path_clean, re.IGNORECASE) or 'instagrab_media=' in parsed.query or 'instagrab_id=' in parsed.query:
+            return True, "", "suno"
+        return False, "Invalid Suno URL. Please provide a link to a specific Suno song.", "suno"
+
     # 6. Magnific / Freepik (Images, Vectors, Photos, Videos, Video Thumbnails, Icons)
     if any(d in netloc for d in ['img.freepik.com', 'videocdn.cdnpk.net', 'fps.cdnpk.net', 'cdnpk.net', 'cdn-icons-png.freepik.com']):
         return True, "", "magnific"

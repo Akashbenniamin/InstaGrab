@@ -450,6 +450,22 @@
       }
     }
 
+    // 5B. Suno AI
+    if (host.includes('suno.com') || host.includes('suno.ai')) {
+      const m = path.match(/\/song\/([0-9a-f-]{8,})/i);
+      if (m) {
+        return { url: `https://suno.com/song/${m[1]}`, platform: 'suno' };
+      }
+      const audios = Array.from(document.querySelectorAll('audio'));
+      const activeAudio = audios.find(a => (!a.paused || a.currentTime > 0) && (a.currentSrc || a.src));
+      if (activeAudio) {
+        const srcUrl = activeAudio.currentSrc || activeAudio.src;
+        if (srcUrl && (srcUrl.includes('suno.ai') || srcUrl.includes('suno.com'))) {
+          return { url: srcUrl, platform: 'suno' };
+        }
+      }
+    }
+
     // 6. Magnific / Freepik
     if (host.includes('magnific.') || host.includes('freepik.com')) {
       return { url: window.location.href, platform: 'magnific' };
@@ -705,7 +721,9 @@
       url.includes('audiojungle.net') ||
       url.includes('envatousercontent.com') ||
       url.includes('epidemicsound.com') ||
-      url.includes('spotify.com')
+      url.includes('spotify.com') ||
+      url.includes('suno.com') ||
+      url.includes('suno.ai')
     );
     const isVisualPlatform = url && (
       url.includes('magnific.') ||
@@ -803,6 +821,9 @@
     const endInput = panel.querySelector('.instagrab-mp-end');
     const clearTrimBtn = panel.querySelector('.instagrab-mp-trim-clear');
     const durBadge = panel.querySelector('.instagrab-mp-trim-dur');
+    const marks = isYoutube ? marksFor(url) : {};
+    if (startInput && marks.start_time) startInput.value = marks.start_time;
+    if (endInput && marks.end_time) endInput.value = marks.end_time;
 
     function updatePanelDuration() {
       if (!durBadge) return;
@@ -974,9 +995,102 @@
   }
 
   // Trigger download via Background Service Worker -> Browser Download Manager
+  // ================= FAST SHORTCUTS: HELPERS =================
+  let quickMode = null; // set only while a shortcut or Shift+click runs: { audio, panel }
+  let lastMouse = null;
+  let clipMarks = { id: '', start_time: '', end_time: '' };
+
+  function youtubeId(url) {
+    const m = String(url || '').match(/(?:youtube\.com\/(?:watch\?(?:[^#]*&)?v=|shorts\/)|youtu\.be\/)([A-Za-z0-9_-]{6,})/);
+    return m ? m[1] : '';
+  }
+
+  function marksFor(url) {
+    const id = youtubeId(url);
+    if (!id || clipMarks.id !== id) return {};
+    const out = {};
+    if (clipMarks.start_time) out.start_time = clipMarks.start_time;
+    if (clipMarks.end_time) out.end_time = clipMarks.end_time;
+    return out;
+  }
+
+  function shortcutHint(message, isError = false) {
+    updateToast({ downloadId: 'shortcut', message, state: 'complete', isError });
+  }
+
+  async function quickOptions(mode, url) {
+    const soundSite = /envato|audiojungle|epidemicsound|spotify|suno\./.test(url);
+    const prefs = await getUserPreferences();
+    if (mode.audio || soundSite) return { format_type: 'audio', quality: prefs.format_type === 'audio' ? prefs.quality : 'best', ...marksFor(url) };
+    return { format_type: 'video', quality: prefs.format_type === 'video' ? prefs.quality : 'best', ...marksFor(url) };
+  }
+
+  function markClip(which) {
+    const id = youtubeId(window.location.href);
+    if (clipMarks.id !== id) clipMarks = { id, start_time: '', end_time: '' };
+    clipMarks[which] = getActiveYoutubeTime().formatted;
+    const s = parsePanelTimestampSec(clipMarks.start_time);
+    const e = parsePanelTimestampSec(clipMarks.end_time);
+    if (s !== null && e !== null && s >= e) clipMarks[which === 'start_time' ? 'end_time' : 'start_time'] = ''; // the newer mark counts
+    shortcutHint(`Clip ${clipMarks.start_time || 'from the start'} to ${clipMarks.end_time || 'the end'}. Alt+S grabs it`);
+  }
+
+  // Post, reel, video or pin under the mouse, on pages that show many of them
+  function linkUnderMouse() {
+    if (!lastMouse) return '';
+    for (const el of document.elementsFromPoint(lastMouse.x, lastMouse.y)) {
+      const card = el.closest('ytd-rich-item-renderer, ytd-video-renderer, ytd-grid-video-renderer, ytd-compact-video-renderer, yt-lockup-view-model, ytm-shorts-lockup-view-model');
+      const link = el.closest('a[href]') || (card && card.querySelector('a[href*="/watch?v="], a[href*="/shorts/"]'));
+      if (!link) continue;
+      const url = new URL(link.getAttribute('href'), window.location.href);
+      const here = window.location.hostname;
+      if (here.includes('youtube.') && youtubeId(url.href)) return url.pathname === '/watch' ? `https://www.youtube.com/watch?v=${youtubeId(url.href)}` : url.origin + url.pathname;
+      if (here.includes('instagram.') && /\/(p|reel|reels|tv)\/[A-Za-z0-9_-]{5,}/.test(url.pathname)) return url.origin + url.pathname;
+      if (here.includes('pinterest.') && /\/pin\/\d+/.test(url.pathname)) return url.origin + url.pathname.match(/\/pin\/\d+/)[0] + '/';
+    }
+    return '';
+  }
+
+  // InstaGrab button of the post that is nearest to the middle of the screen
+  function nearestButton() {
+    const own = 'button.instagrab-ig-btn, button.instagrab-ig-reel-btn, button.instagrab-ig-story-btn';
+    const mid = window.innerHeight / 2;
+    return Array.from(document.querySelectorAll(own))
+      .map((b) => ({ b, r: b.getBoundingClientRect() }))
+      .filter(({ r }) => r.width > 0 && r.bottom > 0 && r.top < window.innerHeight)
+      .sort((x, y) => Math.abs((x.r.top + x.r.bottom) / 2 - mid) - Math.abs((y.r.top + y.r.bottom) / 2 - mid))
+      .map(({ b }) => b)[0] || null;
+  }
+
+  function grabNow(mode) {
+    const { hostname: host, pathname: path } = window.location;
+    const open = /^\/(watch|shorts\/|pin\/\d)/.test(path) || (host.includes('instagram.') && (/\/(p|reel|reels|tv)\/[A-Za-z0-9_-]{5,}/.test(path) || path.startsWith('/stories/')));
+    quickMode = mode;
+    try {
+      const hovered = open ? '' : linkUnderMouse();
+      if (hovered) { downloadMedia(hovered, null); return; }
+      if (host.includes('instagram.')) {
+        const btn = nearestButton();
+        if (btn) { btn.click(); return; }
+        if (!open) { shortcutHint('Nothing to grab here. Point the mouse at a post and press again', true); return; }
+      }
+      const found = detectActiveMediaOnPage();
+      if (!found || !found.url) { shortcutHint('Nothing to grab here. Point the mouse at a video and press again', true); return; }
+      const { url, platform, ...rest } = found;
+      downloadMedia(url, null, 'Download', rest);
+    } finally {
+      quickMode = null; // the panel question is already answered: downloadMedia reads it before its first pause
+    }
+  }
+
   async function downloadMedia(url, button, label = 'Download', extraOptions = {}) {
     if (button && button.classList.contains('instagrab-loading')) return;
     url = normalizeMediaUrl(url);
+
+    // Keyboard shortcut or Shift+click: no settings panel, start at once
+    if (!extraOptions._confirmed && quickMode && !quickMode.panel) {
+      extraOptions = { ...extraOptions, ...(await quickOptions(quickMode, url)), _confirmed: true };
+    }
 
     if (!extraOptions._confirmed) {
       openDownloadSettingsPanel(url, button, label, extraOptions);
@@ -1367,15 +1481,18 @@
 
     // 2. YouTube Shorts Vertical Action Bar
     if (isShorts) {
+      // New Shorts layout (Dec 2026): <reel-action-bar-view-model>. Older layout: ytd-reel-video-renderer #actions.
+      // Never use a bare "#actions": the hidden normal video page has one too, a button in there is invisible.
+      const newColumns = Array.from(document.querySelectorAll('reel-action-bar-view-model'));
       const activeReel = document.querySelector('ytd-reel-video-renderer[is-active]') || document.querySelector('ytd-reel-video-renderer');
-      const actionColumns = activeReel 
-        ? activeReel.querySelectorAll('#actions-inner, #actions')
-        : document.querySelectorAll('ytd-reel-video-renderer[is-active] #actions, ytd-reel-video-renderer[is-active] #actions-inner, #actions-inner, #actions');
+      const actionColumns = newColumns.length > 0
+        ? newColumns
+        : (activeReel ? Array.from(activeReel.querySelectorAll('#actions-inner, #actions')) : []);
 
       actionColumns.forEach((actionColumn) => {
         if (actionColumn.querySelector('.instagrab-yt-short-wrap')) return;
 
-        const likeEl = actionColumn.querySelector('ytd-like-button-renderer, #like-button') || actionColumn.firstElementChild;
+        const likeEl = actionColumn.querySelector('like-button-view-model, ytd-like-button-renderer, #like-button') || actionColumn.firstElementChild;
         if (!likeEl) return;
 
         const wrap = document.createElement('div');
@@ -1424,6 +1541,8 @@
         btn.className = 'instagrab-ig-btn';
         btn.innerHTML = DOWNLOAD_ICON;
         btn.title = 'Download to browser with InstaGrab';
+        // Keeps Instagram's "Collections" list closed: it opens when the mouse is over anything beside the Save flag
+        btn.addEventListener('mouseover', (e) => e.stopPropagation());
 
         btn.addEventListener('click', (e) => {
           e.preventDefault();
@@ -1440,6 +1559,10 @@
         const bookmarkContainer = bookmarkSvg.closest('div[role="button"]') || bookmarkSvg.parentElement;
         if (bookmarkContainer && bookmarkContainer.parentNode) {
           bookmarkContainer.parentNode.insertBefore(btn, bookmarkContainer);
+          // Only button and Save flag in this box: put them side by side with a gap, else the button sits on top of the flag
+          if (bookmarkContainer.parentNode.childElementCount === 2) {
+            bookmarkContainer.parentNode.classList.add('instagrab-ig-slot');
+          }
         } else {
           bar.appendChild(btn);
         }
@@ -1479,6 +1602,33 @@
         }
       }
     });
+
+    // 2b. Reels feed (/reels/<id>/, layout Dec 2026): upright column with Like, Comment, Share, Save beside each video
+    if (window.location.pathname.startsWith('/reels/')) {
+      document.querySelectorAll('svg[aria-label="Like"], svg[aria-label="Unlike"]').forEach((like) => {
+        let column = like.parentElement;
+        for (let i = 0; i < 9 && column; i++, column = column.parentElement) {
+          if (column.childElementCount >= 4 && column.querySelector('svg[aria-label="Comment"]')) break;
+        }
+        if (!column || column.offsetWidth > 120 || column.childElementCount < 4 || column.querySelector('.instagrab-ig-feed-btn')) return;
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'instagrab-ig-reel-btn instagrab-ig-feed-btn';
+        btn.innerHTML = DOWNLOAD_ICON;
+        btn.title = 'Download Reel to browser with InstaGrab';
+        btn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const scope = column.parentElement?.parentElement?.parentElement || column.parentElement;
+          const directMediaUrl = findInstagramMediaUrl(scope);
+          const opts = { ...extractInstagramMetadata(scope) };
+          if (directMediaUrl) opts.direct_media_url = directMediaUrl;
+          downloadMedia(getInstagramPostUrl(scope, btn), btn, 'Download', opts);
+        });
+        column.insertBefore(btn, column.firstElementChild);
+      });
+    }
 
     // 3. Instagram Stories & Highlights Viewer
     if (window.location.pathname.includes('/stories/') || window.location.pathname.startsWith('/s/')) {
@@ -3083,6 +3233,124 @@
     });
   }
 
+  // ================= SUNO AI MODULE =================
+  function resolveSunoRowTargetUrl(row) {
+    let clipId = null;
+    let title = '';
+    let directAudioUrl = '';
+
+    try {
+      const songLink = row.querySelector('a[href*="/song/"]');
+      if (songLink && songLink.href) {
+        const m = songLink.href.match(/\/song\/([0-9a-f-]{8,})/i);
+        if (m) clipId = m[1];
+        const linkTxt = (songLink.textContent || '').trim();
+        if (linkTxt && linkTxt.length > 1) title = linkTxt;
+      }
+
+      if (!clipId) {
+        const imgs = Array.from(row.querySelectorAll('img'));
+        for (const img of imgs) {
+          const src = img.currentSrc || img.src || '';
+          const m = src.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
+          if (m) {
+            clipId = m[1];
+            break;
+          }
+        }
+      }
+
+      if (!clipId) {
+        const uuidMatch = (row.innerHTML || '').match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
+        if (uuidMatch) clipId = uuidMatch[1];
+      }
+
+      if (!title) {
+        const candidates = Array.from(row.querySelectorAll('a, span, div, p, h1, h2, h3'))
+          .filter(el => el.children.length === 0)
+          .map(el => (el.textContent || '').trim())
+          .filter(t => t && t.length >= 2 && t.length <= 120 && !/^(?:\d+:\d+|Share|Remix|Upgrade for full song|V\d+(?:\.\d+)?(?:\s*(?:MINI|PREVIEW))?)$/i.test(t));
+        if (candidates.length > 0) title = candidates[0];
+      }
+
+      const isPlayingRow = !!row.querySelector('button[aria-label*="Pause" i], [aria-label*="Pause" i]');
+      const audios = Array.from(document.querySelectorAll('audio'));
+      const activeAudio = audios.find(a => (a.currentSrc || a.src) && (a.currentSrc || a.src).includes('suno'));
+      if (activeAudio && (isPlayingRow || !clipId)) {
+        const src = activeAudio.currentSrc || activeAudio.src;
+        if (src && (!clipId || src.includes(clipId))) {
+          directAudioUrl = src;
+        }
+      }
+
+      if (!clipId && window.location.pathname.includes('/song/')) {
+        const m = window.location.pathname.match(/\/song\/([0-9a-f-]{8,})/i);
+        if (m) clipId = m[1];
+      }
+
+      if (clipId) {
+        const u = new URL(`https://suno.com/song/${clipId}`);
+        if (title) u.searchParams.set('instagrab_title', title);
+        if (directAudioUrl) u.searchParams.set('instagrab_media', directAudioUrl);
+        return u.href;
+      }
+
+      if (directAudioUrl) {
+        const u = new URL(directAudioUrl);
+        if (title) u.searchParams.set('instagrab_title', title);
+        return u.href;
+      }
+    } catch (_) {}
+
+    return window.location.href;
+  }
+
+  function scanSuno() {
+    const shareBtns = Array.from(document.querySelectorAll('button')).filter(b => {
+      if (b.classList.contains('instagrab-suno-btn')) return false;
+      const txt = (b.textContent || '').trim().toLowerCase();
+      return txt === 'share' || (b.getAttribute('aria-label') || '').toLowerCase().includes('share');
+    });
+
+    shareBtns.forEach((shareBtn) => {
+      const bar = shareBtn.parentElement;
+      if (!bar || bar.querySelector('.instagrab-suno-btn')) return;
+
+      let row = shareBtn.closest('li, [role="row"], [data-testid*="clip"], [data-testid*="song"]');
+      if (!row) {
+        let curr = bar.parentElement;
+        for (let i = 0; i < 6 && curr && curr !== document.body; i++) {
+          const r = curr.getBoundingClientRect();
+          if (r.height >= 54 && r.height <= 320 && (curr.querySelector('img') || curr.querySelector('a[href*="/song/"]'))) {
+            row = curr;
+            break;
+          }
+          curr = curr.parentElement;
+        }
+      }
+      if (!row) row = bar.parentElement || bar;
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'instagrab-suno-btn';
+      btn.innerHTML = `${DOWNLOAD_ICON} <span>MP3</span>`;
+      btn.title = 'Download Suno track (MP3) with InstaGrab';
+
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const targetUrl = resolveSunoRowTargetUrl(row);
+        downloadMedia(targetUrl, btn, 'MP3', { format_type: 'audio' });
+      });
+
+      if (shareBtn.nextSibling) {
+        bar.insertBefore(btn, shareBtn.nextSibling);
+      } else {
+        bar.appendChild(btn);
+      }
+    });
+  }
+
   // ================= DISPATCHER & OBSERVER =================
   function scanAll() {
     const host = window.location.hostname.toLowerCase();
@@ -3096,6 +3364,8 @@
       scanEnvato();
     } else if (host.includes('epidemicsound.com')) {
       scanEpidemic();
+    } else if (host.includes('suno.com') || host.includes('suno.ai')) {
+      scanSuno();
     } else if (host.includes('magnific.') || host.includes('freepik.com')) {
       scanMagnific();
     } else if (host.includes('flaticon.com')) {
@@ -3151,6 +3421,27 @@
     scanAll();
   }
 
+
+  // ================= FAST SHORTCUTS =================
+  // Alt+S video now | Alt+A sound only (MP3) | Alt+Q settings panel | Alt+1 / Alt+2 start and end of a YouTube clip | Shift+click on a button: no panel
+  document.addEventListener('mousemove', (e) => { lastMouse = { x: e.clientX, y: e.clientY }; }, { passive: true, capture: true });
+
+  document.addEventListener('click', (e) => {
+    if (!e.shiftKey || !(e.target instanceof Element) || !e.target.closest('button[class*="instagrab-"]')) return;
+    quickMode = {};
+    setTimeout(() => { quickMode = null; }, 0);
+  }, true);
+
+  document.addEventListener('keydown', (e) => {
+    if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.repeat) return;
+    const typing = document.activeElement;
+    if (typing && (/^(input|textarea|select)$/i.test(typing.tagName) || typing.isContentEditable)) return;
+    const run = { KeyS: () => grabNow({}), KeyA: () => grabNow({ audio: true }), KeyQ: () => grabNow({ panel: true }), Digit1: () => markClip('start_time'), Digit2: () => markClip('end_time') }[e.code];
+    if (!run || ((e.code === 'Digit1' || e.code === 'Digit2') && !youtubeId(window.location.href))) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    run();
+  }, true);
 
   // Global Ctrl+V / Cmd+V keyboard shortcut for Canva background remover upload
   document.addEventListener('keydown', (e) => {

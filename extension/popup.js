@@ -396,7 +396,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   function applyEnvatoAudioModeIfNeeded(uStr) {
-    if (uStr && (uStr.includes('envato.com') || uStr.includes('audiojungle.net') || uStr.includes('envatousercontent.com') || uStr.includes('epidemicsound.com') || uStr.includes('spotify.com'))) {
+    if (uStr && (uStr.includes('envato.com') || uStr.includes('audiojungle.net') || uStr.includes('envatousercontent.com') || uStr.includes('epidemicsound.com') || uStr.includes('spotify.com') || uStr.includes('suno.com') || uStr.includes('suno.ai'))) {
       currentFormat = 'audio';
       btnAudio.classList.add('active');
       btnVideo.classList.remove('active');
@@ -484,7 +484,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         text.includes('magnific.') ||
         text.includes('freepik.com') ||
         text.includes('flaticon.com') ||
-        text.includes('spotify.com')
+        text.includes('spotify.com') ||
+        text.includes('suno.com') ||
+        text.includes('suno.ai')
       )) {
         const clean = normalizeMediaUrl(text);
         if (clean && !isGenericHomepage(clean)) {
@@ -531,6 +533,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
       if (u.hostname.includes('spotify.com')) {
         return !(/\/(?:track|playlist|album)\/[A-Za-z0-9]+/.test(p));
+      }
+      if (u.hostname.includes('suno.com') || u.hostname.includes('suno.ai')) {
+        if (u.searchParams.has('instagrab_media') || u.searchParams.has('instagrab_id')) return false;
+        return !(/\/song\/[0-9a-f-]{8,}/i.test(p) || /\.(?:mp3|m4a|wav|aac|ogg)$/i.test(p));
       }
     } catch {}
     return false;

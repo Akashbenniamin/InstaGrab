@@ -420,6 +420,12 @@ class Downloader:
             except Exception as e:
                 return {'error': str(e)}
 
+        if platform == 'suno':
+            try:
+                return self._extract_suno_info(url)
+            except Exception as e:
+                return {'error': str(e)}
+
         if platform == 'magnific':
             try:
                 return self._extract_magnific_info(url)
@@ -664,8 +670,105 @@ class Downloader:
         except Exception as e:
             return False, str(e)
 
-    def _trim_local_media(self, input_path: str, job_temp_dir: str, ffmpeg_dir: str, start_sec, end_sec, format_type: str, download_id: str) -> str:
-        """Trim a downloaded local media file to [start_sec, end_sec] using fast local ffmpeg seeking with live progress."""
+    @staticmethod
+    def _read_mp4_index(head: bytes):
+        """Index of a YouTube MP4/M4A stream (boxes ftyp, moov, sidx): (bytes before the index, [(first second, last second, first byte, last byte)])."""
+        pos = 0
+        while pos + 8 <= len(head):
+            size, kind = int.from_bytes(head[pos:pos + 4], 'big'), head[pos + 4:pos + 8]
+            if size < 8:
+                break
+            if kind == b'sidx':
+                if pos + size > len(head):
+                    break
+                box = head[pos + 8:pos + size]
+                wide = box[0] == 1
+                scale = int.from_bytes(box[8:12], 'big')
+                n = 8 if wide else 4
+                begin = int.from_bytes(box[12:12 + n], 'big')
+                offset = pos + size + int.from_bytes(box[12 + n:12 + 2 * n], 'big')
+                q = 12 + 2 * n
+                count = int.from_bytes(box[q + 2:q + 4], 'big')
+                q += 4
+                pieces = []
+                for _ in range(count):
+                    length = int.from_bytes(box[q:q + 4], 'big') & 0x7FFFFFFF
+                    duration = int.from_bytes(box[q + 4:q + 8], 'big')
+                    pieces.append((begin / scale, (begin + duration) / scale, offset, offset + length - 1))
+                    begin += duration
+                    offset += length
+                    q += 12
+                return pos, pieces
+            pos += size
+        return None
+
+    def _fetch_section(self, ydl, info: dict, wanted_path: str, job_temp_dir: str, ffmpeg_dir: str, start_sec, end_sec, format_type: str, download_id: str):
+        """Load only the pieces of a YouTube video that cover [start_sec, end_sec], then cut exactly on this computer.
+        Returns the finished file, or None when the whole video has to be loaded (no index, or section is most of it).
+        YouTube answers 403 to requests without an end, so every request asks for at most 4 MB."""
+        total = float(info.get('duration') or 0)
+        s_val = float(start_sec or 0.0)
+        e_val = float(end_sec) if end_sec is not None else total
+        if total and e_val > total:
+            e_val = total
+        if e_val <= s_val or (total and (e_val - s_val) > 0.6 * total):
+            return None
+        streams = info.get('requested_formats') or [info]
+        if any(not f.get('url') or f.get('protocol') != 'https' or f.get('ext') not in ('mp4', 'm4a') for f in streams):
+            return None
+
+        def load(f, first, last):
+            data = b''
+            while first + len(data) <= last:
+                if self.active_downloads.get(download_id, {}).get('cancel'):
+                    raise Exception("Download cancelled by user")
+                begin = first + len(data)
+                for attempt in range(4):
+                    try:
+                        req = yt_dlp.networking.Request(f['url'], headers={**(f.get('http_headers') or {}), 'Range': f'bytes={begin}-{min(last, begin + 4194303)}'})
+                        answer = ydl.urlopen(req)
+                        if answer.status != 206:
+                            raise Exception(f"no partial answer ({answer.status})")
+                        part = answer.read()
+                        if not part:
+                            raise Exception("empty answer")
+                        break
+                    except Exception:
+                        if attempt == 3:
+                            raise
+                        time.sleep(1 + attempt)
+                data += part
+            return data
+
+        out = os.path.splitext(wanted_path)[0] + ('.mp3' if format_type == 'audio' else '.mp4')
+        inputs = []
+        try:
+            for i, f in enumerate(streams):
+                self.progress_store.update(download_id, state='downloading', progress=10.0 + 35.0 * i, speed='Loading only your section...', filename=os.path.basename(out))
+                head = load(f, 0, min(1048575, int(f['filesize']) - 1) if f.get('filesize') else 1048575)
+                index = self._read_mp4_index(head)
+                if not index:
+                    return None
+                init_size, pieces = index
+                needed = [x for x in pieces if x[1] > s_val and x[0] < e_val]
+                if not needed:
+                    return None
+                piece_path = os.path.join(job_temp_dir, f'section_{i}.{f["ext"]}')
+                with open(piece_path, 'wb') as fh:
+                    fh.write(head[:init_size])
+                    fh.write(load(f, needed[0][2], needed[-1][3]))
+                inputs.append((piece_path, max(0.0, s_val - needed[0][0])))
+            return self._trim_local_media(out, job_temp_dir, ffmpeg_dir, s_val, e_val, format_type, download_id, inputs=inputs)
+        finally:
+            for piece_path, _ in inputs:
+                try:
+                    os.remove(piece_path)
+                except OSError:
+                    pass
+
+    def _trim_local_media(self, input_path: str, job_temp_dir: str, ffmpeg_dir: str, start_sec, end_sec, format_type: str, download_id: str, inputs=None) -> str:
+        """Trim a media file to [start_sec, end_sec] using fast ffmpeg seeking with live progress.
+        inputs: [(file, second in it where the section begins)] for separate video and audio pieces; input_path is then only the name of the result."""
         base_name, ext = os.path.splitext(os.path.basename(input_path))
         trimmed_path = os.path.join(job_temp_dir, f"{base_name}_trimmed{ext}")
         ffmpeg_bin = os.path.join(ffmpeg_dir, 'ffmpeg.exe') if ffmpeg_dir and os.path.exists(os.path.join(ffmpeg_dir, 'ffmpeg.exe')) else 'ffmpeg'
@@ -674,9 +777,12 @@ class Downloader:
         clip_dur = max(0.5, float(end_sec) - s_val) if end_sec is not None else None
 
         cmd = [ffmpeg_bin, '-hide_banner', '-loglevel', 'error']
-        if s_val > 0:
-            cmd.extend(['-ss', f'{s_val:.3f}'])
-        cmd.extend(['-i', input_path])
+        for source, seek in (inputs or [(input_path, s_val)]):
+            if seek > 0:
+                cmd.extend(['-ss', f'{seek:.3f}'])
+            cmd.extend(['-i', source])
+        if inputs and len(inputs) > 1:
+            cmd.extend(['-map', '0:v:0', '-map', '1:a:0'])
         if clip_dur is not None:
             cmd.extend(['-t', f'{clip_dur:.3f}'])
 
@@ -753,6 +859,8 @@ class Downloader:
                 except Exception:
                     pass
 
+        if inputs and not (os.path.exists(trimmed_path) and os.path.getsize(trimmed_path) > 1024):
+            raise Exception("section is empty")
         if os.path.exists(trimmed_path) and os.path.getsize(trimmed_path) > 1024:
             try:
                 os.remove(input_path)
@@ -809,7 +917,7 @@ class Downloader:
                 self.progress_store.update(download_id, state='error', error=f"Download failed: {str(e)}", errorType='unknown')
                 return
 
-        if platform in ('envato', 'epidemic'):
+        if platform in ('envato', 'epidemic', 'suno'):
             try:
                 self._download_envato_audio(url, download_id, base_path, quality=quality, platform=platform)
             except Exception as e:
@@ -1015,91 +1123,11 @@ class Downloader:
         else:
             # Video (MP4) - Prioritize requested resolution, choosing AVC/H.264 when available or VP9/AV1 for 4K/2K
             ydl_opts['merge_output_format'] = 'mp4'
-            ydl_opts['format_sort'] = ['res', 'fps', 'vcodec:h264', 'acodec:m4a']
-            if platform == 'instagram':
-                # Instagram progressive MP4 CDN URLs frequently 500 / 429 / timeout on unauthenticated requests.
-                # Prioritize DASH video + DASH audio streams, which are unthrottled and highest resolution.
-                if quality == '1080p':
-                    ydl_opts['format'] = (
-                        'bestvideo[height<=1080]+bestaudio/'
-                        'bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/'
-                        'bestvideo[height<=1080]/best[height<=1080]/'
-                        'bestvideo+bestaudio/best'
-                    )
-                elif quality == '720p':
-                    ydl_opts['format'] = (
-                        'bestvideo[height<=720]+bestaudio/'
-                        'bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/'
-                        'bestvideo[height<=720]/best[height<=720]/'
-                        'bestvideo+bestaudio/best'
-                    )
-                elif quality == '480p':
-                    ydl_opts['format'] = (
-                        'bestvideo[height<=480]+bestaudio/'
-                        'bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/'
-                        'bestvideo[height<=480]/best[height<=480]/'
-                        'bestvideo+bestaudio/best'
-                    )
-                elif quality == '360p':
-                    ydl_opts['format'] = (
-                        'bestvideo[height<=360]+bestaudio/'
-                        'bestvideo[height<=360][ext=mp4]+bestaudio[ext=m4a]/'
-                        'bestvideo[height<=360]/best[height<=360]/'
-                        'bestvideo+bestaudio/best'
-                    )
-                else:
-                    ydl_opts['format'] = (
-                        'bestvideo+bestaudio/'
-                        'bestvideo[ext=mp4]+bestaudio[ext=m4a]/'
-                        'bestvideo+bestaudio/best'
-                    )
-            elif quality in ('2160p', '4k'):
-                ydl_opts['format'] = (
-                    'bestvideo[height<=2160]+bestaudio/'
-                    'bestvideo[height<=2160][ext=mp4]+bestaudio[ext=m4a]/'
-                    'bestvideo+bestaudio/best'
-                )
-            elif quality in ('1440p', '2k'):
-                ydl_opts['format'] = (
-                    'bestvideo[height<=1440]+bestaudio/'
-                    'bestvideo[height<=1440][ext=mp4]+bestaudio[ext=m4a]/'
-                    'bestvideo+bestaudio/best'
-                )
-            elif quality == '1080p':
-                ydl_opts['format'] = (
-                    'bestvideo[height<=1080]+bestaudio/'
-                    'bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/'
-                    'bestvideo[height<=1080]/best[height<=1080]/'
-                    'bestvideo+bestaudio/best'
-                )
-            elif quality == '720p':
-                ydl_opts['format'] = (
-                    'bestvideo[height<=720]+bestaudio/'
-                    'bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/'
-                    'bestvideo[height<=720]/best[height<=720]/'
-                    'bestvideo+bestaudio/best'
-                )
-            elif quality == '480p':
-                ydl_opts['format'] = (
-                    'bestvideo[height<=480]+bestaudio/'
-                    'bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/'
-                    'bestvideo[height<=480]/best[height<=480]/'
-                    'bestvideo+bestaudio/best'
-                )
-            elif quality == '360p':
-                ydl_opts['format'] = (
-                    'bestvideo[height<=360]+bestaudio/'
-                    'bestvideo[height<=360][ext=mp4]+bestaudio[ext=m4a]/'
-                    'bestvideo[height<=360]/best[height<=360]/'
-                    'bestvideo+bestaudio/best'
-                )
-            else:
-                # 'best' (Highest Quality available - 4K UHD, 2K, 1080p, etc.)
-                ydl_opts['format'] = (
-                    'bestvideo+bestaudio/'
-                    'bestvideo[ext=mp4]+bestaudio[ext=m4a]/'
-                    'bestvideo+bestaudio/best'
-                )
+            # 'res' is the SHORTER side of the picture: 'res:1080' is 1920x1080 for wide videos and 1080x1920 for Shorts and Reels.
+            # A filter like height<=1080 would shrink upright videos to 608x1080.
+            max_res = {'2160p': 2160, '4k': 2160, '1440p': 1440, '2k': 1440, '1080p': 1080, '720p': 720, '480p': 480, '360p': 360}.get(quality)
+            ydl_opts['format_sort'] = [f'res:{max_res}' if max_res else 'res', 'fps', 'vcodec:h264', 'acodec:m4a']
+            ydl_opts['format'] = 'bestvideo+bestaudio/best'
 
         import shutil
         node_path = shutil.which('node') or shutil.which('nodejs')
@@ -1121,8 +1149,24 @@ class Downloader:
         try:
             self.progress_store.update(download_id, state='extracting', progress=5.0, speed='Fetching stream info...')
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                info = ydl.extract_info(url, download=True)
-                
+                section_path = None
+                if platform == 'youtube' and (start_sec is not None or end_sec is not None):
+                    try:
+                        # Only MP4 streams have an index we can read. If the picture would be smaller than the best one, take the whole video.
+                        with yt_dlp.YoutubeDL({**ydl_opts, 'format': 'bestaudio[ext=m4a][protocol=https]' if format_type == 'audio' else 'bestvideo[ext=mp4][protocol=https]+bestaudio[ext=m4a][protocol=https]', 'postprocessors': []}) as part_ydl:
+                            info = part_ydl.extract_info(url, download=False)
+                            side = lambda f: min(f.get('width') or 0, f.get('height') or 0)
+                            limit = max_res if format_type != 'audio' and max_res else 100000
+                            sizes = [side(f) for f in info.get('formats') or [] if f.get('vcodec') not in (None, 'none') and side(f) <= limit]
+                            if format_type == 'audio' or side(info) >= max(sizes or [0]):
+                                section_path = self._fetch_section(part_ydl, info, part_ydl.prepare_filename(info), job_temp_dir, ffmpeg_dir, start_sec, end_sec, format_type, download_id)
+                    except Exception as sec_err:
+                        if self.active_downloads.get(download_id, {}).get('cancel'):
+                            raise
+                        logging.warning(f"Loading only the section failed ({sec_err}), loading the whole video instead.")
+                if not section_path:
+                    info = ydl.extract_info(url, download=True)
+
                 filepath = ydl.prepare_filename(info)
                 # If audio postprocessing was applied, file extension will be .mp3
                 if format_type == 'audio':
@@ -1142,7 +1186,9 @@ class Downloader:
                     all_candidates = [filepath]
 
                 # Trim YouTube section locally if timestamps were requested, otherwise ensure H.264 compatibility
-                if platform == 'youtube' and (start_sec is not None or end_sec is not None):
+                if section_path:
+                    all_candidates = [section_path]
+                elif platform == 'youtube' and (start_sec is not None or end_sec is not None):
                     trimmed_candidates = []
                     for cand in all_candidates:
                         trimmed_candidates.append(self._trim_local_media(cand, job_temp_dir, ffmpeg_dir, start_sec, end_sec, format_type, download_id))
@@ -2847,21 +2893,129 @@ class Downloader:
             'item_count': 1,
         }
 
+    def _extract_suno_info(self, url: str) -> dict:
+        import urllib.request
+        import urllib.parse
+
+        parsed = urllib.parse.urlparse(url)
+        netloc = parsed.netloc.lower()
+        qs = urllib.parse.parse_qs(parsed.query)
+        custom_title = qs.get('instagrab_title', [None])[0]
+        direct_media = qs.get('instagrab_media', [None])[0]
+        clip_id = qs.get('instagrab_id', [None])[0]
+        if not clip_id:
+            m = re.search(r'([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})', url, re.IGNORECASE)
+            if m:
+                clip_id = m.group(1)
+
+        if direct_media and direct_media.startswith(('http://', 'https://')):
+            return {
+                'title': custom_title or (f"Suno {clip_id[:8]}" if clip_id else 'Suno Track'),
+                'thumbnail': f"https://cdn1.suno.ai/image_{clip_id}.jpeg" if clip_id else '',
+                'duration': 0,
+                'uploader': 'Suno AI',
+                'platform': 'suno',
+                'playable_url': direct_media,
+                'media_type': 'audio',
+                'carousel_media': [],
+                'item_count': 1,
+            }
+
+        if 'suno.ai' in netloc and (re.search(r'\.(?:mp3|m4a|wav|aac|ogg)(?:\?.*)?$', url, re.IGNORECASE) or 'audiopipe' in netloc):
+            clean_audio = urllib.parse.urlunparse((parsed.scheme, parsed.netloc, parsed.path, '', '', ''))
+            if 'audiopipe' in netloc:
+                clean_audio = url
+            return {
+                'title': custom_title or (f"Suno {clip_id[:8]}" if clip_id else 'Suno Track'),
+                'thumbnail': f"https://cdn1.suno.ai/image_{clip_id}.jpeg" if clip_id else '',
+                'duration': 0,
+                'uploader': 'Suno AI',
+                'platform': 'suno',
+                'playable_url': clean_audio,
+                'media_type': 'audio',
+                'carousel_media': [],
+                'item_count': 1,
+            }
+
+        hdrs = {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        }
+        title = custom_title
+        thumb = f"https://cdn1.suno.ai/image_{clip_id}.jpeg" if clip_id else ''
+        audio_url = None
+
+        # 1. Try scraping song page meta tags / embedded CDN links
+        try:
+            page_url = f"https://suno.com/song/{clip_id}" if clip_id else url
+            req = urllib.request.Request(page_url, headers=hdrs)
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                html = resp.read().decode('utf-8', errors='ignore')
+            if not title:
+                tm = re.search(r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']+)["\']', html, re.IGNORECASE)
+                if tm:
+                    title = re.sub(r'\s*\|\s*Suno$', '', tm.group(1)).strip()
+            im = re.search(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)["\']', html, re.IGNORECASE)
+            if im:
+                thumb = im.group(1).strip()
+            am = re.search(r'https://cdn[0-9]*\.suno\.ai/[0-9a-f-]{8,}\.mp3', html, re.IGNORECASE)
+            if am:
+                audio_url = am.group(0)
+            if not audio_url:
+                og_a = re.search(r'<meta[^>]+property=["\']og:audio["\'][^>]+content=["\']([^"\']+)["\']', html, re.IGNORECASE)
+                if og_a:
+                    audio_url = og_a.group(1).strip()
+        except Exception:
+            pass
+
+        # 2. Probe Suno CDN directly by clip UUID
+        if not audio_url and clip_id:
+            for cand_u in (f"https://cdn1.suno.ai/{clip_id}.mp3", f"https://cdn2.suno.ai/{clip_id}.mp3"):
+                try:
+                    req_h = urllib.request.Request(cand_u, headers={**hdrs, 'Range': 'bytes=0-1024'}, method='GET')
+                    with urllib.request.urlopen(req_h, timeout=8) as r_h:
+                        if r_h.status in (200, 206):
+                            audio_url = cand_u
+                            break
+                except Exception:
+                    continue
+
+        if not audio_url:
+            raise Exception("Could not locate Suno audio stream for this track.")
+
+        return {
+            'title': title or (f"Suno {clip_id[:8]}" if clip_id else 'Suno Track'),
+            'thumbnail': thumb,
+            'duration': 0,
+            'uploader': 'Suno AI',
+            'platform': 'suno',
+            'playable_url': audio_url,
+            'media_type': 'audio',
+            'carousel_media': [],
+            'item_count': 1,
+        }
+
     def _download_envato_audio(self, url: str, download_id: str, base_path: str, quality: str = 'best', platform: str = 'envato'):
         import urllib.request
         import shutil
 
-        label = 'Epidemic Sound' if platform == 'epidemic' else 'Envato'
+        label = 'Suno' if platform == 'suno' else ('Epidemic Sound' if platform == 'epidemic' else 'Envato')
         self.progress_store.update(download_id, state='extracting', progress=8.0, speed=f'Extracting {label} audio info...')
-        info = self._extract_epidemic_info(url) if platform == 'epidemic' else self._extract_envato_info(url)
+        if platform == 'suno':
+            info = self._extract_suno_info(url)
+        elif platform == 'epidemic':
+            info = self._extract_epidemic_info(url)
+        else:
+            info = self._extract_envato_info(url)
         audio_url = info.get('playable_url')
         if not audio_url:
             raise Exception(f"Could not locate audio stream for this {label} item.")
 
         raw_title = info.get('title') or f"{label}_Audio"
         uploader = info.get('uploader') or label
-        safe_title = re.sub(r'[<>:"/\\|?*]', '_', raw_title)
-        safe_title = re.sub(r'[\x00-\x1f]', '', safe_title).strip()
+        safe_title = self._strip_unsafe_filename_chars(raw_title)
+        safe_title = re.sub(r'[<>:"/\\|?*]', '_', safe_title)
+        safe_title = re.sub(r'[\x00-\x1f]', '', safe_title).strip(' .')
         safe_title = re.sub(r'\s+', ' ', safe_title)[:100] or f"{label}_Audio"
 
         job_temp_dir = os.path.join(base_path, '.tmp', download_id)
@@ -2873,7 +3027,7 @@ class Downloader:
         temp_final_path = os.path.join(job_temp_dir, f"{safe_title}.mp3")
 
         try:
-            referer = 'https://www.epidemicsound.com/' if platform == 'epidemic' else 'https://elements.envato.com/'
+            referer = 'https://suno.com/' if platform == 'suno' else ('https://www.epidemicsound.com/' if platform == 'epidemic' else 'https://elements.envato.com/')
             headers = {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
                 'Referer': referer,
